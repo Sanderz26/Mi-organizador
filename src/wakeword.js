@@ -16,6 +16,7 @@ const WDEF = { on: false, sens: 0.8, mode: 'siempre', from: '07:00', to: '23:00'
 export function wakePrefs() { try { return { ...WDEF, ...JSON.parse(localStorage.getItem(LS) || '{}') }; } catch { return { ...WDEF }; } }
 export function setWakePrefs(p) {
   try { localStorage.setItem(LS, JSON.stringify({ ...wakePrefs(), ...p })); } catch { /* */ }
+  if ('sens' in p) restartMic('sensibilidad');
   if (AriesNative && wakePrefs().on && ('sens' in p || 'mode' in p || 'from' in p || 'to' in p)) { const w = wakePrefs(); AriesNative.configure({ sens: w.sens, mode: w.mode, from: w.from, to: w.to }).catch(() => {}); }
 }
 
@@ -76,18 +77,52 @@ async function ensureModel() {
   return model;
 }
 
-async function startMic() {
-  if (stream) return;
+// Palabras parecidas: el motor las separa de "Aries" en vez de confundirlas
+const SIMPLE = ['aries', 'oye aries', 'hola aries', '[unk]']; // sensibilidad alta: prefiere no perderse ninguna
+const GRAMMAR = ['aries', 'oye aries', 'hola aries', 'varias', 'varias cosas', 'arias', 'harías', 'serías', 'países', 'materias', 'aire', 'lunes', 'ir al', 'a diez', 'a veces', '[unk]'];
+
+/** Sube el volumen de la voz cuando llega bajita (de lejos), sin subir el ruido de fondo */
+export function makeBoost() {
+  let g = 1, noise = 0.003, env = 0;
+  return (b) => {
+    let pk = 0, sum = 0;
+    for (let i = 0; i < b.length; i++) { const v = Math.abs(b[i]); if (v > pk) pk = v; sum += v * v; }
+    const rms = Math.sqrt(sum / b.length);
+    noise = Math.max(1e-4, rms < noise ? rms : Math.min(noise * 1.02, rms));
+    const voice = pk > Math.max(0.008, noise * 7);
+    let ng;
+    if (voice) { env = Math.max(pk, env * 0.9); ng = Math.min(12, Math.max(1, 0.4 / env), Math.max(1, 0.012 / noise)); }
+    else { env *= 0.97; ng = 1 + (g - 1) * 0.97; }
+    if (pk * ng > 0.95) ng = 0.95 / pk;
+    const from = voice ? ng : g, out = new Float32Array(b.length);
+    for (let i = 0; i < b.length; i++) out[i] = Math.max(-1, Math.min(1, b[i] * (from + ((ng - from) * i) / b.length)));
+    g = ng;
+    return { out, pk };
+  };
+}
+
+let starting = null;
+function startMic() {
+  if (stream) return Promise.resolve();
+  starting ||= openMic().finally(() => { starting = null; });
+  return starting;
+}
+async function openMic() {
   // Sin supresión de ruido (se "come" palabras cortas como "Aries") y con ganancia automática (para hablar de lejos)
-  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: true, channelCount: 1 } }); }
+  let s;
+  try { s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: true, channelCount: 1 } }); }
   catch { throw new Error('No hay permiso para usar el micrófono.'); }
+  // Mientras se abría, empezó un dictado o se apagó Aries: no se deja abierto
+  if (held || !wantRunning) { s.getTracks().forEach((t) => t.stop()); return; }
+  stream = s;
   ctx = new (window.AudioContext || window.webkitAudioContext)();
   try { await ctx.resume(); } catch { /* */ }
-  rec = new model.KaldiRecognizer(ctx.sampleRate, JSON.stringify(['aries', '[unk]']));
+  rec = new model.KaldiRecognizer(ctx.sampleRate, JSON.stringify(wakePrefs().sens <= 0.7 ? SIMPLE : GRAMMAR));
   rec.setWords(true);
   // Detección rápida con resultados parciales (como en la tableta)
   let partialHits = 0;
   rec.on('partialresult', (m) => {
+    lastHeard = Date.now();
     const sens = wakePrefs().sens;
     if (sens >= 0.9) return;
     const has = ` ${m?.result?.partial || ''} `.includes(' aries ');
@@ -95,6 +130,7 @@ async function startMic() {
     if (partialHits >= (sens <= 0.85 ? 1 : 2) && Date.now() - lastWake > 3000) { partialHits = 0; lastWake = Date.now(); onWake?.(); }
   });
   rec.on('result', (m) => {
+    lastHeard = Date.now();
     partialHits = 0;
     const words = m?.result?.result || [];
     const hit = words.find((w) => w.word === 'aries' && (w.conf ?? 1) >= wakePrefs().sens);
@@ -102,8 +138,14 @@ async function startMic() {
   });
   const src = ctx.createMediaStreamSource(stream);
   proc = ctx.createScriptProcessor(4096, 1, 1);
-  proc.onaudioprocess = (e) => { lastAudio = Date.now(); try { rec.acceptWaveform(e.inputBuffer); } catch { /* */ } };
-  lastAudio = Date.now();
+  const boost = makeBoost(), rate = ctx.sampleRate, mine = rec;
+  proc.onaudioprocess = (e) => {
+    lastAudio = Date.now();
+    const { out, pk } = boost(e.inputBuffer.getChannelData(0));
+    if (pk > 0) lastSound = lastAudio;
+    try { mine.acceptWaveformFloat(out, rate); } catch { /* */ }
+  };
+  lastAudio = lastSound = lastHeard = Date.now();
   // Si Windows corta el micrófono (suspensión, cambio de audífonos…), se vuelve a abrir solo
   stream.getAudioTracks().forEach((t) => { t.onended = () => restartMic('el micrófono se desconectó'); });
   src.connect(proc);
@@ -111,7 +153,10 @@ async function startMic() {
   set({ state: 'listening' });
 }
 
-let lastAudio = 0, held = false, heldAt = 0, restarting = false;
+let lastAudio = 0, lastSound = 0, lastHeard = 0, isBusy = null, freeSince = 0;
+/** El asistente dice si de verdad está ocupado (dictando, pensando o hablando) */
+export const setWakeBusy = (fn) => { isBusy = fn; };
+let held = false, heldAt = 0, restarting = false;
 async function restartMic(why) {
   if (restarting || !wantRunning || held || AriesNative) return;
   restarting = true;
@@ -120,15 +165,26 @@ async function restartMic(why) {
   finally { restarting = false; }
 }
 
+// Pausa olvidada (PC): si el asistente ya terminó y nadie devolvió el micrófono, Aries vuelve solo en 3 s
+setInterval(() => {
+  if (AriesNative || !held || !isBusy || isBusy()) { freeSince = 0; return; }
+  freeSince ||= Date.now();
+  if (Date.now() - freeSince >= 3000 && Date.now() - heldAt >= 3000) { freeSince = 0; resumeWake(); }
+}, 500);
+
 // Vigilante (PC): revisa cada 8 s que Aries siga escuchando de verdad
 setInterval(() => {
   if (AriesNative || !wantRunning || !model || restarting) return;
-  if (held) { if (Date.now() - heldAt > 60000) { held = false; resumeWake(); } return; } // una pausa olvidada
+  if (held) { if (Date.now() - heldAt > 60000 && !isBusy?.()) { held = false; resumeWake(); } return; } // una pausa olvidada
   if (isAndroid && document.visibilityState !== 'visible') return;
   if (!stream) { startMic().catch((e) => set({ state: 'error', message: e.message })); return; }
   if (ctx?.state === 'suspended') ctx.resume().catch(() => {});
   const dead = stream.getAudioTracks().every((t) => t.readyState === 'ended') || Date.now() - lastAudio > 6000;
-  if (dead) restartMic('sin audio');
+  if (dead) { restartMic('sin audio'); return; }
+  // Micrófono mudo (Windows entrega puro silencio): se vuelve a abrir
+  if (Date.now() - lastSound > 30000) { lastSound = Date.now(); restartMic('micrófono mudo'); return; }
+  // El motor de voz se trabó (llega audio pero no responde): se carga de nuevo
+  if (Date.now() - lastHeard > 15000) { const old = model; model = null; stopMic('loading'); try { old.terminate(); } catch { /* */ } startWake(); }
 }, 8000);
 window.native?.onSystemResume?.(() => { if (!AriesNative && wantRunning) setTimeout(() => restartMic('volvió de suspensión'), 1500); });
 navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (stream && !held) setTimeout(() => restartMic('cambio de micrófono'), 800); });

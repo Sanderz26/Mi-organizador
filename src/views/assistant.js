@@ -6,8 +6,8 @@ import { aiConfig, aiReady, complete, buildContext, SYSTEM, parseJsonReply, PROV
 import { award, RULES } from '../xp.js';
 import { awardStudy } from '../timer.js';
 import { toggleTask } from './tasks.js';
-import { canDictate, listen, speak, stopSpeaking, transcribeB64 } from '../voice.js';
-import { pauseWake, resumeWake } from '../wakeword.js';
+import { isSpeaking, canDictate, listen, speak, stopSpeaking, transcribeB64 } from '../voice.js';
+import { pauseWake, resumeWake, setWakeBusy } from '../wakeword.js';
 import { printerIp, pollPrinter } from '../printer.js';
 import { sound } from '../sound.js';
 import { faceEvent, onFaceRequest, faceOpen, faceSession, faceMini } from '../face.js';
@@ -26,6 +26,8 @@ let mic = null; // grabación en curso
 let micState = 'idle'; // idle | listening | transcribing
 let voicePending = false;
 /** Lo llama la palabra "Aries": abre el asistente y empieza a escuchar */
+// Aries solo deja de escuchar mientras de verdad se está dictando, pensando o hablando
+setWakeBusy(() => micState !== 'idle' || busy || isSpeaking());
 export function requestVoiceStart() { voicePending = true; }
 let currentEl = null;
 // La carita pide escuchar (botón de micrófono o seguir la conversación) o se cierra
@@ -365,6 +367,7 @@ async function send(el, text, { byVoice = false } = {}) {
     chat.push({ role: 'assistant', content: e.message || 'No se pudo responder.', error: true });
     sound('error');
     faceEvent('error', { text: e.message || 'No se pudo responder.' });
+    resumeWake();
   }
   busy = false;
   saveChat();

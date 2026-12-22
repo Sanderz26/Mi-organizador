@@ -83,7 +83,15 @@ export function rankModels(provider, list) {
 }
 
 /** Envía la conversación; si el modelo no sirve, prueba solo con los siguientes de la lista */
-export async function complete(opts) {
+/** Pregunta a la IA; si en 60 s no contesta, falla (así el asistente nunca queda trabado) */
+export function complete(opts) {
+  let t;
+  return Promise.race([
+    completeAny(opts),
+    new Promise((_, rej) => { t = setTimeout(() => rej(new Error('La IA se demoró demasiado. Inténtalo de nuevo.')), 60000); }),
+  ]).finally(() => clearTimeout(t));
+}
+async function completeAny(opts) {
   const cfg = opts.cfg || aiConfig();
   if (!cfg.keys[cfg.provider]) throw new Error('Configura el asistente en Ajustes → Asistente.');
   const first = modelOf(cfg);

@@ -238,7 +238,7 @@ async function speakAzure(t, pref, finish, opts) {
  */
 export async function speak(text, onEnd, opts = {}) {
   const t = clean(text);
-  if (!t) return;
+  if (!t) { onEnd?.(); return; } // siempre se avisa el final: de eso depende que Aries vuelva a escuchar
   await stopSpeaking();
   const myGen = gen;
   speaking = true;
@@ -248,7 +248,7 @@ export async function speak(text, onEnd, opts = {}) {
   if (opts.azureVoice || voiceEngine() === 'azure') {
     try { if (await speakAzure(t, pref, finish, opts)) return; }
     catch (e) { finish(); throw e; }
-    if (myGen !== gen) return;
+    if (myGen !== gen) { finish(); return; }
   }
   if (isAndroid) {
     let voice;
@@ -267,6 +267,12 @@ export async function speak(text, onEnd, opts = {}) {
   try { if (v) u.voice = v; } catch { /* voz no válida: se usa la del idioma */ }
   u.rate = pref.rate || 1;
   u.pitch = pref.pitch || 1;
+  let quiet = 0;
+  // Windows a veces no avisa que la voz terminó: se comprueba que siga hablando de verdad
+  const watch = setInterval(() => {
+    quiet = synth.speaking || synth.pending ? 0 : quiet + 1;
+    if (ended || quiet >= 4) { clearInterval(watch); finish(); }
+  }, 500);
   u.onend = finish;
   u.onerror = finish;
   synth.speak(u);
