@@ -371,3 +371,13 @@ body.face-on { overflow: hidden; }
 .btn.lg { padding: 14px 26px; font-size: 17px; border-radius: 14px; }
 @media (prefers-reduced-motion: reduce) { .alarm-ic { animation: none; } }
 input[type="range"] { accent-color: var(--accent); width: 100%; }
+.oral-q { font-size: clamp(18px, 2.2vw, 23px); font-weight: 500; line-height: 1.4; margin: 8px 0 14px; }
+.oral textarea { width: 100%; }
+.mission-q { font-size: clamp(44px, 10vw, 76px); font-weight: 600; letter-spacing: -.02em; line-height: 1.1; }
+.mission-a { font-size: 34px; min-height: 46px; color: var(--accent); }
+.mission-pad { display: grid; grid-template-columns: repeat(3, 84px); gap: 10px; justify-content: center; margin-top: 6px; }
+.mission-pad .btn { height: 60px; font-size: 22px; justify-content: center; }
+.mission-first { display: flex; gap: 8px; width: min(560px, 90vw); }
+.mission-first input { flex: 1; min-width: 0; height: 46px; }
+.mission-first .btn { height: 46px; }
+@media (max-height: 640px) { .mission-pad .btn { height: 46px; } .mission-q { font-size: 40px; } }

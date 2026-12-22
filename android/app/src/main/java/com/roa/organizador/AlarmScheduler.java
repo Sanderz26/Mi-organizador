@@ -33,6 +33,8 @@ public class AlarmScheduler {
     static final String ACTION_SNOOZE = "com.roa.organizador.ALARM_SNOOZE";
     static final String ACTION_DISMISS = "com.roa.organizador.ALARM_DISMISS";
     static final String ACTION_UNSNOOZE = "com.roa.organizador.ALARM_UNSNOOZE";
+    static final String ACTION_AWAKE = "com.roa.organizador.ALARM_AWAKE";
+    static final int[] WAKE_SNOOZES = { 9, 5 }; // minutos de cada pospuesta; después solo queda la misión
     static final String CH_SNOOZE = "alarmas_pospuestas";
     static final int NID_SNOOZE_BASE = 5400;
     static final int NID_BASE = 5000;
@@ -53,6 +55,51 @@ public class AlarmScheduler {
         try { return new JSONObject(prefs(c).getString("snoozes", "{}")); } catch (Exception e) { return new JSONObject(); }
     }
 
+    // ---------- Alarmas para levantarse ----------
+    static boolean isWake(JSONObject o) { return o != null && o.optBoolean("wake", false); }
+
+    private static JSONObject map(Context c, String key) {
+        try { return new JSONObject(prefs(c).getString(key, "{}")); } catch (Exception e) { return new JSONObject(); }
+    }
+    private static String today() { return new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(new java.util.Date()); }
+
+    /** Lo de hoy de una alarma: n = veces pospuesta, c = ya se preguntó si sigue despierto */
+    private static JSONObject day(Context c, String id) {
+        JSONObject o = map(c, "dia").optJSONObject(id);
+        if (o != null && today().equals(o.optString("d"))) return o;
+        o = new JSONObject();
+        try { o.put("d", today()); o.put("n", 0); o.put("c", false); } catch (Exception ignored) {}
+        return o;
+    }
+    private static void setDay(Context c, String id, JSONObject o) {
+        JSONObject m = map(c, "dia");
+        try { m.put(id, o); } catch (Exception ignored) {}
+        prefs(c).edit().putString("dia", m.toString()).apply();
+    }
+    static int used(Context c, String id) { return day(c, id).optInt("n", 0); }
+    static void resetDay(Context c, String id) {
+        JSONObject m = map(c, "dia");
+        m.remove(id);
+        prefs(c).edit().putString("dia", m.toString()).apply();
+    }
+    /** No contestó "¿sigues despierto?": ya no puede posponer más */
+    static void noMoreSnooze(Context c, String id) {
+        JSONObject o = day(c, id);
+        try { o.put("n", 99); o.put("c", true); } catch (Exception ignored) {}
+        setDay(c, id, o);
+    }
+    /** Programa la pregunta (una sola vez por mañana) */
+    static void scheduleCheck(Context c, String id, int min) {
+        JSONObject o = day(c, id);
+        if (o.optBoolean("c", false)) return;
+        try { o.put("c", true); } catch (Exception ignored) {}
+        setDay(c, id, o);
+        JSONObject m = map(c, "checks");
+        try { m.put(id, System.currentTimeMillis() + min * 60000L); } catch (Exception ignored) {}
+        prefs(c).edit().putString("checks", m.toString()).apply();
+        rescheduleAll(c);
+    }
+
     /** Guarda la lista que manda la app y vuelve a programar todo */
     static void save(Context c, String json) {
         prefs(c).edit().putString("list", json).apply();
@@ -62,7 +109,7 @@ public class AlarmScheduler {
     static int nid(String id) { return NID_BASE + (id.hashCode() & 0x0fff); }
 
     private static PendingIntent firePi(Context c, String key, String id) {
-        Intent i = new Intent(c, AlarmReceiver.class).setAction(ACTION_FIRE).putExtra("id", id);
+        Intent i = new Intent(c, AlarmReceiver.class).setAction(ACTION_FIRE).putExtra("id", id).putExtra("key", key);
         return PendingIntent.getBroadcast(c, ("fire:" + key).hashCode(), i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
@@ -70,7 +117,7 @@ public class AlarmScheduler {
         AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         SharedPreferences p = prefs(c);
         for (String key : p.getStringSet("scheduled", new HashSet<>())) {
-            String id = key.endsWith("#s") ? key.substring(0, key.length() - 2) : key;
+            String id = key.endsWith("#s") || key.endsWith("#c") ? key.substring(0, key.length() - 2) : key;
             am.cancel(firePi(c, key, id));
         }
         Set<String> now = new HashSet<>();
@@ -94,7 +141,16 @@ public class AlarmScheduler {
             long t = sn.optLong(id, 0);
             if (t > t0) { schedule(c, am, id + "#s", id, t); now.add(id + "#s"); try { keep.put(id, t); } catch (Exception ignored) {} }
         }
-        p.edit().putStringSet("scheduled", now).putString("snoozes", keep.toString()).apply();
+        // Preguntas "¿sigues despierto?"
+        JSONObject ck = map(c, "checks");
+        JSONObject keepC = new JSONObject();
+        Iterator<String> ic = ck.keys();
+        while (ic.hasNext()) {
+            String id = ic.next();
+            long t = ck.optLong(id, 0);
+            if (t > t0 && find(c, id) != null) { schedule(c, am, id + "#c", id, t); now.add(id + "#c"); try { keepC.put(id, t); } catch (Exception ignored) {} }
+        }
+        p.edit().putStringSet("scheduled", now).putString("snoozes", keep.toString()).putString("checks", keepC.toString()).apply();
     }
 
     private static void schedule(Context c, AlarmManager am, String key, String id, long t) {
@@ -170,8 +226,16 @@ public class AlarmScheduler {
     }
 
     static void snooze(Context c, String id, int min) {
-        stop(c, id);
         JSONObject a = find(c, id);
+        if (isWake(a)) {
+            int n = used(c, id);
+            if (n >= WAKE_SNOOZES.length) return; // ya no se puede: solo queda la misión
+            min = WAKE_SNOOZES[n];
+            JSONObject o = day(c, id);
+            try { o.put("n", n + 1); } catch (Exception ignored) {}
+            setDay(c, id, o);
+        }
+        stop(c, id);
         if (min <= 0) min = a != null ? a.optInt("snooze", 10) : 10;
         JSONObject sn = snoozes(c);
         try { sn.put(id, System.currentTimeMillis() + min * 60000L); } catch (Exception ignored) {}

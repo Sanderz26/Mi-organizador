@@ -11,6 +11,8 @@ import { listVoices, voicePrefs, setVoicePrefs, speak, prettyVoice, canDictate, 
 import { REGIONS, normRegion, azureConfig, localAzure, saveAzure, setAzureShared, fetchVoices, prettyAzure, usage, FREE_CHARS, styleFor, setStyleFor, voiceInfo, styleName } from '../azuretts.js';
 import { wakePrefs, setWakePrefs, startWake, stopWake, wakeStatus, onWakeStatus, deleteWakeModel, wakeSupportedHere, wakeWhereNote, AriesNative, nativePermissions, openNativeSetting } from '../wakeword.js';
 import { sound } from '../sound.js';
+import { COACH_MODES, coachMode, setCoachMode } from '../coach.js';
+import { refreshReminders } from '../notify.js';
 
 const pickModel = (provider, list) => rankModels(provider, list)[0] || PROVIDERS[provider].model;
 
@@ -97,6 +99,9 @@ export function aiCardHtml() {
       <div class="full" style="margin-top:6px"><h3 style="display:flex;align-items:center;gap:8px">${icon('mail', 16)} Correos (Gmail)</h3>
         <div class="hint">Aries puede leerte, buscar y resumir tus correos ("léeme el último correo", "¿qué me escribió la universidad?"). Solo lectura: no envía ni borra nada.</div></div>
       <div class="full split" style="gap:8px">${gmailReady() ? `<span class="pill ok">${icon('check', 12)} Conectado: ${esc(googleAccount()?.email || '')}</span><button class="btn ghost sm" data-gmail>Volver a conectar</button>` : `<button class="btn sm" data-gmail ${googleAvailable() ? '' : 'disabled'}>${icon('mail', 15)} Conectar Gmail</button><span class="tiny muted">${googleAvailable() ? 'Google te mostrará "app no verificada": dale Avanzado → Ir a Organizador, y marca el permiso de correo.' : 'Disponible en la app instalada.'}</span>`}</div>
+      <div class="full" style="margin-top:6px"><h3 style="display:flex;align-items:center;gap:8px">${icon('bulb', 16)} Sugerencias de Aries</h3>
+        <div class="hint">Máximo dos al día (10 de la mañana y 5:30 de la tarde): exámenes cerca sin estudiar, tareas por vencer, gimnasio o pedidos sin cobrar. No usa la IA, así que no gasta nada.</div></div>
+      <div class="full field"><label>En este dispositivo</label><select data-coach>${COACH_MODES.map(([v, l]) => `<option value="${v}" ${coachMode() === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
       ${docsSupported() ? `<div class="full" style="margin-top:6px"><h3 style="display:flex;align-items:center;gap:8px">${icon('file', 16)} Carpetas de documentos</h3>
         <div class="hint">Aries busca, abre y lee documentos (PDF, Word, PowerPoint, Excel, texto) en tus apuntes y en estas carpetas de este dispositivo.</div></div>
       <div class="full" data-folders><div class="small muted">Cargando…</div></div>` : ''}
@@ -108,6 +113,7 @@ export function bindAiCard(el, rerender) {
   const card = el.querySelector('[data-aicard]');
   if (!card) return;
   const q = (s) => card.querySelector(s);
+  q('[data-coach]')?.addEventListener('change', (e) => { setCoachMode(e.target.value); refreshReminders(); toast('Guardado'); });
   // Gmail
   q('[data-gmail]')?.addEventListener('click', async (e) => {
     e.target.disabled = true;

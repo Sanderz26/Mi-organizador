@@ -40,7 +40,12 @@ public class AlarmRingService extends Service {
     static final String CH = "alarmas_sonando";
     static final int NID = 5900;
 
+    static final String ACTION_CHECK = "com.roa.organizador.RING_CHECK";
     static volatile String ringingId = null;
+    /** Alarma por la que se está preguntando "¿sigues despierto?" */
+    static volatile String checkId = null;
+    private static volatile AlarmRingService self = null;
+    private float level = 1f; // baja mientras resuelves la misión
     private final Handler main = new Handler(Looper.getMainLooper());
     private MediaPlayer player;
     private Vibrator vib;
@@ -52,6 +57,22 @@ public class AlarmRingService extends Service {
     static void ring(Context c, String id) {
         Intent i = new Intent(c, AlarmRingService.class).setAction(ACTION_RING).putExtra("id", id);
         if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
+    }
+
+    static void check(Context c, String id) {
+        Intent i = new Intent(c, AlarmRingService.class).setAction(ACTION_CHECK).putExtra("id", id);
+        if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
+    }
+
+    /** Volumen mientras se resuelve la misión: 1 = a todo volumen (y se acaba la subida suave) */
+    static void setLevel(float k) {
+        AlarmRingService s = self;
+        if (s == null) return;
+        s.main.post(() -> {
+            s.level = Math.max(0.05f, Math.min(1f, k));
+            if (s.level >= 1f) s.rampVol = 1f;
+            try { if (s.player != null) s.player.setVolume(s.rampVol * s.level, s.rampVol * s.level); } catch (Throwable ignored) {}
+        });
     }
 
     static void preview(Context c, String alarmJson) {
@@ -66,6 +87,11 @@ public class AlarmRingService extends Service {
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         String a = intent != null ? intent.getAction() : null;
         if (ACTION_STOP.equals(a) || a == null) { stopAll(); return START_NOT_STICKY; }
+        self = this;
+        main.removeCallbacksAndMessages(null); // antes de sonar: si no, se borraría la subida de volumen
+        level = 1f;
+        if (ACTION_CHECK.equals(a)) { startCheck(intent.getStringExtra("id")); return START_NOT_STICKY; }
+        checkId = null;
         JSONObject alarm;
         boolean preview = ACTION_PREVIEW.equals(a);
         String id;
@@ -81,9 +107,43 @@ public class AlarmRingService extends Service {
         ringingId = preview ? null : id;
         play(alarm, preview);
         // Se calla sola: la prueba a los 6 s, la alarma a los 10 min
-        main.removeCallbacksAndMessages(null);
         main.postDelayed(this::stopAll, preview ? 6000 : 10 * 60000);
         return START_NOT_STICKY;
+    }
+
+    /** "¿Sigues despierto?": un sonido corto y 60 s para responder; si no, la alarma vuelve a sonar */
+    private void startCheck(String id) {
+        JSONObject alarm = AlarmScheduler.find(this, id);
+        if (alarm == null) alarm = new JSONObject();
+        checkId = id;
+        ringingId = null;
+        createChannel(this);
+        Intent open = new Intent(this, MainActivity.class).putExtra("alarm", id)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+        PendingIntent po = PendingIntent.getActivity(this, ("ring:" + id).hashCode(), open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent ok = PendingIntent.getBroadcast(this, ("awake:" + id).hashCode(), new Intent(this, AlarmReceiver.class).setAction(AlarmScheduler.ACTION_AWAKE).putExtra("id", id), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification n = new NotificationCompat.Builder(this, CH)
+            .setSmallIcon(R.drawable.ic_stat_notify)
+            .setContentTitle("¿Sigues despierto?")
+            .setContentText("Si no respondes en 60 segundos, la alarma vuelve a sonar")
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setFullScreenIntent(po, true).setContentIntent(po)
+            .setOngoing(true).setSilent(true)
+            .addAction(0, "Sí, estoy despierto", ok)
+            .build();
+        if (Build.VERSION.SDK_INT >= 29) startForeground(NID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+        else startForeground(NID, n);
+        play(alarm, true);
+        main.postDelayed(this::stopSound, 1600);
+        if (MainActivity.visible) AriesPlugin.fireAlarm(id, false); else showFullScreen(id);
+        main.postDelayed(() -> {
+            if (!id.equals(checkId)) return;
+            checkId = null;
+            AlarmScheduler.noMoreSnooze(this, id);
+            AlarmScheduler.ring(this, id);
+        }, 60000);
     }
 
     private void startForegroundNow(String id, JSONObject alarm, boolean preview) {
@@ -99,7 +159,11 @@ public class AlarmRingService extends Service {
             PendingIntent po = PendingIntent.getActivity(this, ("ring:" + id).hashCode(), open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             PendingIntent snooze = PendingIntent.getBroadcast(this, ("snooze:" + id).hashCode(), new Intent(this, AlarmReceiver.class).setAction(AlarmScheduler.ACTION_SNOOZE).putExtra("id", id), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             PendingIntent off = PendingIntent.getBroadcast(this, ("off:" + id).hashCode(), new Intent(this, AlarmReceiver.class).setAction(AlarmScheduler.ACTION_DISMISS).putExtra("id", id), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            n = new NotificationCompat.Builder(this, CH)
+            boolean wake = AlarmScheduler.isWake(alarm);
+            int used = wake ? AlarmScheduler.used(this, id) : 0;
+            boolean canSnooze = !wake || used < AlarmScheduler.WAKE_SNOOZES.length;
+            if (wake && canSnooze) snoozeMin = AlarmScheduler.WAKE_SNOOZES[used];
+            NotificationCompat.Builder nb = new NotificationCompat.Builder(this, CH)
                 .setSmallIcon(R.drawable.ic_stat_notify)
                 .setContentTitle(label.isEmpty() ? "Alarma" : label)
                 .setContentText("Son las " + alarm.optString("time", ""))
@@ -109,10 +173,11 @@ public class AlarmRingService extends Service {
                 .setFullScreenIntent(po, true)
                 .setContentIntent(po)
                 .setOngoing(true)
-                .setSilent(true)
-                .addAction(0, "Posponer " + snoozeMin + " min", snooze)
-                .addAction(0, "Apagar", off)
-                .build();
+                .setSilent(true);
+            if (canSnooze) nb.addAction(0, "Posponer " + snoozeMin + " min", snooze);
+            // La de levantarse abre la misión; las demás se apagan de una
+            nb.addAction(0, wake ? "Apagar (misión)" : "Apagar", wake ? po : off);
+            n = nb.build();
         }
         if (Build.VERSION.SDK_INT >= 29) startForeground(NID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         else startForeground(NID, n);
@@ -223,7 +288,7 @@ public class AlarmRingService extends Service {
             @Override public void run() {
                 if (player == null || rampVol >= 1f) return;
                 rampVol = Math.min(1f, rampVol + 0.03f); // ~30 s hasta el máximo
-                try { player.setVolume(rampVol, rampVol); } catch (Throwable ignored) {}
+                try { player.setVolume(rampVol * level, rampVol * level); } catch (Throwable ignored) {}
                 main.postDelayed(this, 1000);
             }
         });
@@ -249,12 +314,13 @@ public class AlarmRingService extends Service {
             try { ((AudioManager) getSystemService(AUDIO_SERVICE)).setStreamVolume(AudioManager.STREAM_ALARM, savedVolume, 0); } catch (Throwable ignored) {}
             savedVolume = -1;
         }
-        String id = ringingId;
+        String id = ringingId != null ? ringingId : checkId;
         ringingId = null;
+        checkId = null;
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
         if (id != null) AriesPlugin.fireAlarmStopped(id);
     }
 
-    @Override public void onDestroy() { stopSound(); super.onDestroy(); }
+    @Override public void onDestroy() { if (self == this) self = null; stopSound(); super.onDestroy(); }
 }

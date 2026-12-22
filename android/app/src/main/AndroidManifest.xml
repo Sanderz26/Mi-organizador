@@ -84,6 +84,8 @@
         <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="https" /></intent>
         <intent><action android:name="android.intent.action.SEND" /><data android:mimeType="text/plain" /></intent>
         <intent><action android:name="android.intent.action.DIAL" /></intent>
+        <!-- Tomar fotos para que Aries las lea -->
+        <intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent>
         <package android:name="com.whatsapp" />
         <package android:name="com.spotify.music" />
         <package android:name="com.google.android.youtube" />

@@ -12,6 +12,10 @@ import { monthSummary } from './business.js';
 import { upcomingExams, examRow, examDialog } from './exams.js';
 import { find } from '../store.js';
 import { topicDialog } from './study.js';
+import { openSuggestions, acceptSuggestion, dismissSuggestion } from '../coach.js';
+import { planDialog } from './plan.js';
+import { sound } from '../sound.js';
+import { toast } from '../util.js';
 
 function greeting() {
   const h = new Date().getHours();
@@ -40,11 +44,13 @@ export function render(el) {
 
   ${activeSubjects().length ? '' : `<div class="card split"><div class="grow"><h2>Empieza por tus materias</h2><p class="muted small" style="margin-top:4px">Agrega las materias que estás viendo con su horario. Desde ahí registras temas, horas de estudio y tu eficiencia.</p></div><button class="btn primary" data-go="estudio">${icon('plus', 16)} Agregar materias</button></div>`}
 
+  ${openSuggestions().map((x) => `<div class="card split" style="border-color:var(--accent)"><div class="grow"><div class="small muted" style="display:flex;gap:6px;align-items:center">${icon('sparkles', 14)} Aries te sugiere</div><p style="margin-top:4px">${esc(x.text)}</p></div><div class="head-actions"><button class="btn ghost sm" data-sgno="${esc(x.key)}">Ahora no</button><button class="btn primary sm" data-sgok="${esc(x.key)}">${esc(x.ok)}</button></div></div>`).join('')}
+
   ${levelGrid()}
 
   <div class="grid g-main">
     <div class="card">
-      <div class="card-head"><h2>${icon('calendar', 18)} Agenda de hoy</h2><button class="btn ghost sm" data-go="calendario">Ver calendario</button></div>
+      <div class="card-head"><h2>${icon('calendar', 18)} Agenda de hoy</h2><div class="head-actions"><button class="btn ghost sm" data-plan>${icon('wand', 15)} Planear mi semana</button><button class="btn ghost sm" data-go="calendario">Ver calendario</button></div></div>
       ${agenda.length ? `<div class="list">${agenda.map((a) => `<div class="row"><span class="time">${esc(a.time || '—')}</span><span class="dot" style="--c:${a.color}"></span><div class="grow"><div class="title">${esc(a.title)}</div>${a.sub ? `<div class="meta">${esc(a.sub)}${a.end ? ` · hasta ${esc(a.end)}` : ''}</div>` : ''}</div></div>`).join('')}</div>` : emptyState('calendar', 'No tienes nada agendado para hoy.')}
     </div>
     <div class="grid" style="align-content:start">
@@ -79,11 +85,16 @@ export function render(el) {
     if (r) { const [k, id] = r.dataset.exam.split(':'); if (k === 'exam') examDialog(find('events', id)); else { const tp = find('topics', id); if (tp) topicDialog(tp.subjectId, tp); } return; }
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.dataset.go) window.go(b.dataset.go);
+    if (b.dataset.sgok || b.dataset.sgno) {
+      const s = openSuggestions().find((x) => x.key === (b.dataset.sgok || b.dataset.sgno));
+      if (!s) return;
+      if (b.dataset.sgno) { dismissSuggestion(s.key); commit(); return; }
+      try { toast(acceptSuggestion(s), { icon: 'check' }); sound('complete'); } catch (err) { toast(err.message); }
+    } else if ('plan' in b.dataset) planDialog();
+    else if (b.dataset.go) window.go(b.dataset.go);
     else if (b.dataset.toggle) toggleTask(b.dataset.toggle);
     else if ('addtask' in b.dataset) taskDialog();
     else if ('study' in b.dataset) startDialog();
     else if ('meal' in b.dataset) mealDialog();
   };
-  void commit;
 }
