@@ -3,7 +3,7 @@ import { state } from './store.js';
 import { httpRequest } from './platform.js';
 
 export const PROVIDERS = {
-  groq: { name: 'Groq', note: 'Gratis con límites diarios · muy rápido', keyUrl: 'https://console.groq.com/keys', model: 'openai/gpt-oss-120b', budget: 9000 },
+  groq: { name: 'Groq', note: 'Gratis con límites diarios · muy rápido', keyUrl: 'https://console.groq.com/keys', model: 'openai/gpt-oss-120b', budget: 8000 },
   gemini: { name: 'Google Gemini', note: 'Nivel gratuito con límites', keyUrl: 'https://aistudio.google.com/apikey', model: 'gemini-flash-latest', budget: 24000 },
   claude: { name: 'Claude (Anthropic)', note: 'De pago por uso · mejor calidad', keyUrl: 'https://console.anthropic.com/settings/keys', model: 'claude-haiku-5-5', budget: 24000 },
 };
@@ -140,7 +140,7 @@ async function completeWith({ system, messages, json = true, maxTokens = 1800, c
   if (cfg.provider === 'groq') {
     // Los modelos que razonan gastan tokens pensando: se les da más margen y razonamiento corto
     const reasoning = !vision && /gpt-oss|qwen3|deepseek-r1/i.test(model);
-    const body = { model, temperature: 0.3, max_tokens: reasoning ? maxTokens + (effort ? 3000 : 1500) : maxTokens, messages: [{ role: 'system', content: system }, ...messages.map(openaiMsg)] };
+    const body = { model, temperature: 0.3, max_tokens: reasoning ? maxTokens + (effort ? 2400 : 1500) : maxTokens, messages: [{ role: 'system', content: system }, ...messages.map(openaiMsg)] };
     const extra = { ...(json ? { response_format: { type: 'json_object' } } : {}), ...(/gpt-oss/i.test(model) ? { reasoning_effort: effort || 'low' } : {}), ...(vision && /qwen/i.test(model) ? { reasoning_effort: 'none' } : {}) };
     const post = (b) => httpRequest({ method: 'POST', url: 'https://api.groq.com/openai/v1/chat/completions', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
     let r = await post({ ...body, ...extra });

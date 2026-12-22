@@ -378,6 +378,6 @@ input[type="range"] { accent-color: var(--accent); width: 100%; }
 .mission-pad { display: grid; grid-template-columns: repeat(3, 84px); gap: 10px; justify-content: center; margin-top: 6px; }
 .mission-pad .btn { height: 60px; font-size: 22px; justify-content: center; }
 .mission-first { display: flex; gap: 8px; width: min(560px, 90vw); }
-.mission-first input { flex: 1; min-width: 0; height: 46px; }
+.mission-first input { flex: 1; min-width: 0; height: 46px; padding: 0 14px; font: inherit; color: var(--ink); background: var(--surface, #fff); border: 1px solid var(--line, #d5dade); border-radius: 10px; }
 .mission-first .btn { height: 46px; }
 @media (max-height: 640px) { .mission-pad .btn { height: 46px; } .mission-q { font-size: 40px; } }

@@ -120,7 +120,7 @@ export function planWeek(o = {}) {
     // Un pedido por día
     if (orders.length && i < days) { const t = put(45); if (t) { const x = orders.shift(); ev(`Pedido: ${x.desc}`, t, { saleId: x.id, planKind: 'pedido' }); } }
   }
-  return out.slice(0, 40);
+  return out.sort((a, b) => (a.fecha + a.hora).localeCompare(b.fecha + b.hora)).slice(0, 40);
 }
 
 /** Primer hueco de hoy para un bloque (para "te separo una hora hoy") */

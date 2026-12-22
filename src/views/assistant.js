@@ -292,7 +292,7 @@ function runProposals(list, { force = false } = {}) {
   const done = [], failed = [], risky = [];
   for (const a of list) {
     if (DANGER.has(a.tipo) && !force) { risky.push(a); continue; }
-    try { runAction(a); a._done = true; done.push(actionLabel(a)?.t || a.tipo); }
+    try { runAction(a); a._done = true; done.push(a.tipo === 'editar' ? `cambié ${a._title} (${a._diff})` : actionLabel(a)?.t || a.tipo); }
     catch (err) { failed.push(`${actionLabel(a)?.t || a.tipo}${err?.message ? ' (' + err.message + ')' : ''}`); }
   }
   if (done.length) { sound('complete'); commit(); }
