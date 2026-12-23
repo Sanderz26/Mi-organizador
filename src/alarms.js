@@ -230,7 +230,7 @@ function dismiss() {
   if (r.wake && text) {
     // Arranque del día: resumen y "¿qué vas a hacer primero?"
     const done = () => { stopSpeaking(); if (ringing === r) closeRinging(true); };
-    askFirstTask(r.el, text, { alive: () => ringing === r, onDone: done });
+    askFirstTask(r.el, text, { alive: () => ringing === r, onDone: done, check: { pending: pendingCheck, cancel: cancelCheck } });
     clearTimeout(r.auto);
     r.auto = setTimeout(done, 3 * 60000);
   } else if (text) {
@@ -253,12 +253,35 @@ function snooze() {
 
 /** 7 minutos después de apagarla pregunta si sigues despierto (una vez por mañana) */
 function scheduleCheck(r) {
-  if (r.opts.test) return;
+  if (r.opts.test || r.a.askAwake === false) return;
   const mine = dayInfo[r.a.id]?.d === todayKey() ? dayInfo[r.a.id] : { d: todayKey(), n: 0 };
-  if (AriesNative) { AriesNative.scheduleCheck({ id: r.a.id, min: CHECK_MIN }).catch(() => {}); return; }
+  if (AriesNative) {
+    if (r.used >= 99) return; // ya se preguntó y volvió a sonar
+    // Android lleva el tiempo; aquí solo se recuerda para mostrar el botón de cancelar
+    dayInfo[r.a.id] = { ...mine, checked: true, ncheck: Date.now() + CHECK_MIN * 60000 };
+    saveDay();
+    AriesNative.scheduleCheck({ id: r.a.id, min: CHECK_MIN }).catch(() => {});
+    return;
+  }
   if (mine.checked) return;
   dayInfo[r.a.id] = { ...mine, checked: true, check: Date.now() + CHECK_MIN * 60000 };
   saveDay();
+}
+
+/** Pregunta "¿sigues despierto?" que falta por hacer hoy: { id, t } o null */
+export function pendingCheck() {
+  for (const [id, x] of Object.entries(dayInfo)) { const t = x.check || x.ncheck; if (t && t > Date.now()) return { id, t }; }
+  return null;
+}
+/** La cancela por hoy. Devuelve true si había una pendiente. */
+export function cancelCheck() {
+  const c = pendingCheck();
+  if (!c) return false;
+  delete dayInfo[c.id].check;
+  delete dayInfo[c.id].ncheck;
+  saveDay();
+  if (AriesNative) AriesNative.cancelCheck({ id: c.id }).catch(() => {});
+  return true;
 }
 
 export function showCheck(a, opts = {}) {

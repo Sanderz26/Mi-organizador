@@ -3,7 +3,7 @@ import { state, commit, upsert, remove, find } from '../store.js';
 import { icon } from '../icons.js';
 import { esc, formModal, toast, emptyState, uid } from '../util.js';
 import { sound } from '../sound.js';
-import { snoozedList, cancelSnooze, onSnoozes, nextTime, oneOffDate, repeatText, untilText, ringsHere, thisDevice, testRing, isWake, WAKE_SNOOZES, CHECK_MIN, BUILTIN_TONES, DEFAULT_TONE, myTones, toneName, previewTone, stopPreview } from '../alarms.js';
+import { pendingCheck, cancelCheck, snoozedList, cancelSnooze, onSnoozes, nextTime, oneOffDate, repeatText, untilText, ringsHere, thisDevice, testRing, isWake, WAKE_SNOOZES, CHECK_MIN, BUILTIN_TONES, DEFAULT_TONE, myTones, toneName, previewTone, stopPreview } from '../alarms.js';
 import { alarmMessage, alarmKind, KINDS } from '../alarmtalk.js';
 import { saveAttachment } from '../platform.js';
 import { isAndroid } from '../platform.js';
@@ -19,6 +19,7 @@ export function render(el) {
   el.innerHTML = `
     <div class="page-head"><div><h1>Alarmas</h1><p class="muted">${next ? `La próxima en este dispositivo suena ${untilText(next.t)} (${esc(next.a.label || hm12(next.a.time))}).` : 'Para levantarte o para lo que sea.'}</p></div>
       <button class="btn primary" data-anew>${icon('plus', 16)} Nueva alarma</button></div>
+  ${pendingCheck() ? `<div class="card split" style="margin-bottom:14px"><div class="grow small">${icon('sun', 15)} A las ${new Date(pendingCheck().t).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' })} te pregunto si sigues despierto. Si no respondes, la alarma vuelve a sonar.</div><button class="btn sm" data-chkoff>${icon('alarm-off', 15)} Hoy no me preguntes</button></div>` : ''}
     <div data-snoozed></div>
     ${isAndroid ? '<div data-aperm></div>' : '<div class="card small muted" style="margin-bottom:14px">En el PC, las alarmas suenan si la app está abierta o minimizada en la bandeja (no si el PC está apagado o suspendido).</div>'}
     ${list.length ? `<div class="grid g2">${list.map((a) => {
@@ -50,6 +51,7 @@ export function render(el) {
     const un = e.target.closest('[data-unsnooze]');
     if (un) { await cancelSnooze(un.dataset.unsnooze); sound('tap'); paintSnoozed(el); toast('Listo, ya no vuelve a sonar'); return; }
     const tr = e.target.closest('[data-atry]');
+    if (e.target.closest('[data-chkoff]')) { cancelCheck(); toast('Listo, hoy no te pregunto', { icon: 'check' }); commit(); return; }
     if (tr) { const a = find('alarms', tr.dataset.atry); if (a) testRing(a); return; }
     const t = e.target.closest('[data-anew],[data-alarm],[data-aperm-go]');
     if (!t) return;
@@ -122,6 +124,7 @@ export async function alarmDialog(a = null) {
       { name: 'days', label: 'Repetir', type: 'checks', value: (x.days || []).map(String), options: DAY_OPTS, hint: 'Si no marcas ningún día, suena una sola vez.' },
       { name: 'where', label: 'Dónde suena', type: 'select', value: x.where || 'tablet', options: Object.entries(WHERE).map(([v, l]) => ({ v, l })) },
       { name: 'wake', label: 'Es para levantarme', type: 'checkbox', value: isWake(x), hint: `Para apagarla hay que resolver 3 operaciones, se puede posponer solo ${WAKE_SNOOZES.length} veces (${WAKE_SNOOZES.join(' y ')} min) y ${CHECK_MIN} minutos después te pregunta si sigues despierto.` },
+      { name: 'askAwake', label: 'Preguntar si sigo despierto', type: 'checkbox', value: x.askAwake !== false },
       { name: 'snooze', label: 'Posponer (minutos)', type: 'number', value: x.snooze ?? 10, min: 1, step: 1 },
       { type: 'section', label: 'Sonido' },
       { name: 'tone', label: 'Tono', type: 'select', value: toneKey(cur), options: opts },
@@ -145,6 +148,7 @@ export async function alarmDialog(a = null) {
       if (!wk.dataset.bound) { wk.dataset.bound = '1'; wk.addEventListener('change', () => { wk.dataset.touched = '1'; }); }
       if (!wk.dataset.touched && typeof x.wake !== 'boolean') wk.checked = alarmKind(val.label) === 'despertar';
       form.elements.snooze.closest('.field').style.display = wk.checked ? 'none' : '';
+      const aw = form.elements.askAwake; (aw.closest('.field') || aw.closest('label')).style.display = wk.checked ? '' : 'none';
       const lab = form.querySelector('label[for="f_volume"]');
       if (lab) lab.textContent = `Volumen: ${val.volume}%`;
       form.elements.message.closest('.field').style.display = val.speech === 'mensaje' ? '' : 'none';
@@ -183,7 +187,7 @@ export async function alarmDialog(a = null) {
   if (!v) return;
   if (v._action === 'delete') { remove('alarms', a.id); commit(); sound('delete'); return; }
   const days = (v.days || []).map(Number);
-  const item = { ...(a || {}), time: v.time, label: v.label.trim(), days, where: v.where, snooze: Math.max(1, Number(v.snooze) || 10), enabled: true, wake: !!v.wake,
+  const item = { ...(a || {}), time: v.time, label: v.label.trim(), days, where: v.where, snooze: Math.max(1, Number(v.snooze) || 10), enabled: true, wake: !!v.wake, askAwake: !!v.askAwake,
     tone: toneMap.get(v.tone) || DEFAULT_TONE, volume: Math.max(0, Math.min(100, Number(v.volume) || 0)), ramp: !!v.ramp, vibrate: v.vibrate !== false, speech: v.speech, message: v.message.trim() };
   delete item.summary;
   item.date = days.length ? '' : oneOffDate(v.time);

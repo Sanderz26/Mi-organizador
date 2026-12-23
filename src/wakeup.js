@@ -141,11 +141,21 @@ export function saveFirst(text) {
   return same ? same.title : title;
 }
 
+/** ¿Dice que se va ya? "voy a salir", "ya me voy", "voy para la universidad" (no "voy a salir mañana") */
+export function isLeaving(t) {
+  const s = norm(t);
+  if (/\b(dormir|acostar\w*|siesta|cama)\b/.test(s) || /\bno (voy|me voy|salgo|pienso|quiero)\b/.test(s) || /\b(manana|mas tarde|luego|despues|esta (tarde|noche)|por la (tarde|noche)|al rato|a las? \d)/.test(s)) return false;
+  return /\b((voy|vamos) (ya )?(a salir|saliendo|de salida|para|pal?|al? (la )?(u|universidad|clases?|calle|tienda|trabajo|gym|gimnasio|parque|medico|centro|supermercado|mercado|playa|biblioteca|correr|trotar|caminar)\b)|(me voy|nos vamos)(?! a (?!salir|la |clase))|salgo|estoy saliendo|estoy por salir|tengo que (salir|irme)|me toca (salir|irme)|ya (sali|estoy (afuera|en la calle)))\b/.test(s);
+}
+
 /** Resumen del día y "¿qué vas a hacer primero?" */
-export function askFirstTask(el, text, { alive, onDone }) {
+export function askFirstTask(el, text, { alive, onDone, check }) {
   const mid = el.querySelector('.face-mid'), bar = el.querySelector('.alarm-btns');
   mid.innerHTML = `<div class="alarm-ic">${icon('sun', 40)}</div><div class="face-reply">${esc(text)}</div><div class="alarm-label" style="color:var(--ink);font-weight:500">¿Qué vas a hacer primero?</div>
-    <form class="mission-first" data-ff><button type="button" class="btn icon" data-fm aria-label="Hablar">${icon('microphone', 20)}</button><input data-fi placeholder="Dímelo o escríbelo" autocomplete="off"><button class="btn primary">Listo</button></form><div class="small muted" data-fs style="min-height:20px"></div>`;
+    <form class="mission-first" data-ff><button type="button" class="btn icon" data-fm aria-label="Hablar">${icon('microphone', 20)}</button><input data-fi placeholder="Dímelo o escríbelo" autocomplete="off"><button class="btn primary">Listo</button></form><div class="small muted" data-fs style="min-height:20px"></div>
+    ${check?.pending() ? `<div class="small muted" data-chk>En unos minutos te pregunto si sigues despierto. <button type="button" class="btn sm" data-chkoff>${icon('alarm-off', 15)} Hoy no me preguntes</button></div>` : ''}`;
+  const noCheck = () => { if (!check?.cancel()) return false; const c = mid.querySelector('[data-chk]'); if (c) c.textContent = 'Listo, hoy no te pregunto si sigues despierto.'; return true; };
+  mid.querySelector('[data-chkoff]')?.addEventListener('click', () => { noCheck(); sound('tap'); });
   bar.style.display = '';
   bar.innerHTML = '<button class="btn ghost" data-fskip>Ahora no</button>';
   const input = mid.querySelector('[data-fi]'), st = mid.querySelector('[data-fs]');
@@ -157,12 +167,14 @@ export function askFirstTask(el, text, { alive, onDone }) {
     if (!title) return;
     mic?.stop();
     sound('complete');
+    // Si se va, la alarma no vuelve a sonar sola en la casa
+    const bye0 = isLeaving(v) && noCheck() ? ' Como vas a salir, ya no te pregunto si sigues despierto.' : '';
     mid.querySelector('[data-ff]').style.display = 'none';
     if (order) {
       const t = saveFirst(v);
       st.textContent = `Anotado en tus tareas de hoy: ${t}`;
       bar.innerHTML = '';
-      speak(`Listo, anoté ${lower(t)} en tus tareas de hoy. ¡Que tengas buen día!`, () => setTimeout(finish, 1200)).catch(finish);
+      speak(`Listo, anoté ${lower(t)} en tus tareas de hoy.${bye0} ¡Que tengas buen día!`, () => setTimeout(finish, 1200)).catch(finish);
       return;
     }
     const known = sameTask(title);
@@ -173,7 +185,7 @@ export function askFirstTask(el, text, { alive, onDone }) {
       bar.querySelector('[data-fend]').onclick = finish;
       bar.querySelector('[data-fsave]').onclick = () => { clearTimeout(bye); saveFirst(title); st.textContent = `Anotado en tus tareas de hoy: ${title}`; bar.innerHTML = ''; stopSpeaking(); setTimeout(finish, 1200); };
     }
-    speak(known ? `Buena idea, ya la tienes en tus tareas. ${describeTask(known)} ¡Que tengas buen día!` : `Perfecto, empieza por ${lower(title)}. ¡Que tengas buen día!`, () => { bye = setTimeout(finish, known ? 1200 : 5000); }).catch(finish);
+    speak(known ? `Buena idea, ya la tienes en tus tareas. ${describeTask(known)}${bye0} ¡Que tengas buen día!` : `Perfecto${bye0 ? '' : `, empieza por ${lower(title)}`}.${bye0} ¡Que tengas buen día!`, () => { bye = setTimeout(finish, known ? 1200 : 5000); }).catch(finish);
   };
   const hear = async () => {
     if (mic) { mic.stop(); return; }

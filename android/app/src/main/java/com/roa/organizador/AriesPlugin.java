@@ -237,6 +237,8 @@ public class AriesPlugin extends Plugin {
     @PluginMethod
     public void scheduleCheck(PluginCall call) { AlarmScheduler.scheduleCheck(getContext(), call.getString("id", ""), call.getInt("min", 7)); call.resolve(); }
     @PluginMethod
+    public void cancelCheck(PluginCall call) { AlarmScheduler.cancelCheck(getContext(), call.getString("id", "")); call.resolve(); }
+    @PluginMethod
     public void checkOk(PluginCall call) { AlarmRingService.stop(getContext()); call.resolve(); }
 
     /** Hace sonar una alarma ya mismo (para probarla tal cual) */

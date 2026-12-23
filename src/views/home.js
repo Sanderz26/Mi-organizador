@@ -14,6 +14,7 @@ import { find } from '../store.js';
 import { topicDialog } from './study.js';
 import { openSuggestions, acceptSuggestion, dismissSuggestion } from '../coach.js';
 import { planDialog } from './plan.js';
+import { pendingCheck, cancelCheck } from '../alarms.js';
 import { sound } from '../sound.js';
 import { toast } from '../util.js';
 
@@ -44,6 +45,7 @@ export function render(el) {
 
   ${activeSubjects().length ? '' : `<div class="card split"><div class="grow"><h2>Empieza por tus materias</h2><p class="muted small" style="margin-top:4px">Agrega las materias que estás viendo con su horario. Desde ahí registras temas, horas de estudio y tu eficiencia.</p></div><button class="btn primary" data-go="estudio">${icon('plus', 16)} Agregar materias</button></div>`}
 
+  ${pendingCheck() ? `<div class="card split" style="margin-bottom:14px"><div class="grow small">${icon('sun', 15)} A las ${new Date(pendingCheck().t).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' })} te pregunto si sigues despierto. Si no respondes, la alarma vuelve a sonar.</div><button class="btn sm" data-chkoff>${icon('alarm-off', 15)} Hoy no me preguntes</button></div>` : ''}
   ${openSuggestions().map((x) => `<div class="card split" style="border-color:var(--accent)"><div class="grow"><div class="small muted" style="display:flex;gap:6px;align-items:center">${icon('sparkles', 14)} Aries te sugiere</div><p style="margin-top:4px">${esc(x.text)}</p></div><div class="head-actions"><button class="btn ghost sm" data-sgno="${esc(x.key)}">Ahora no</button><button class="btn primary sm" data-sgok="${esc(x.key)}">${esc(x.ok)}</button></div></div>`).join('')}
 
   ${levelGrid()}
@@ -85,6 +87,7 @@ export function render(el) {
     if (r) { const [k, id] = r.dataset.exam.split(':'); if (k === 'exam') examDialog(find('events', id)); else { const tp = find('topics', id); if (tp) topicDialog(tp.subjectId, tp); } return; }
     const b = e.target.closest('button');
     if (!b) return;
+    if ('chkoff' in b.dataset) { cancelCheck(); toast('Listo, hoy no te pregunto', { icon: 'check' }); commit(); return; }
     if (b.dataset.sgok || b.dataset.sgno) {
       const s = openSuggestions().find((x) => x.key === (b.dataset.sgok || b.dataset.sgno));
       if (!s) return;

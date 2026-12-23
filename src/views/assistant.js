@@ -285,6 +285,8 @@ function quickAnswer(text) {
   return null;
 }
 
+import { pendingCheck, cancelCheck } from '../alarms.js';
+import { isLeaving } from '../wakeup.js';
 import { listJoin, readProposals, dropFiller, speakable } from '../spoken.js';
 
 /** Ejecuta propuestas; devuelve la frase de resumen */
@@ -323,6 +325,8 @@ async function send(el, text, { byVoice = false } = {}) {
   saveChat();
   faceEvent('heard', { text: text.trim() });
   // Atajo: "confirmo" / "no" sobre la propuesta pendiente, sin preguntarle a la IA
+  // "Ya me voy": cancela la pregunta "¿sigues despierto?" que esté pendiente
+  if (pendingCheck() && isLeaving(text) && cancelCheck() && text.trim().split(/\s+/).length <= 9) { localReply(el, 'Listo, que te vaya bien. Hoy ya no te pregunto si sigues despierto.', spokenNow); return; }
   const quick = pend ? quickAnswer(text) : null;
   if (quick === 'yes') { localReply(el, runProposals(pend.open), spokenNow); return; }
   if (quick === 'no') { for (const a of pend.open) a._dropped = true; localReply(el, pend.open.length === 1 ? 'Listo, la descarté.' : 'Listo, las descarté.', spokenNow); return; }
