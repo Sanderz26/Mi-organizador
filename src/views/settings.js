@@ -98,7 +98,7 @@ export function render(el) {
     <div class="card"><div class="card-head"><h2>${icon('download', 18)} Actualizaciones</h2></div>
       <p class="small">Tienes la versión <b>${APP_VERSION}</b>. ${isWindows ? 'La app busca versiones nuevas sola, las descarga en segundo plano y las instala al reiniciarse.' : isAndroid ? 'La app revisa si hay versiones nuevas y te avisa para descargarlas.' : ''}</p>
       <p class="small muted" data-updmsg style="margin:8px 0">${updMsg(updateStatus())}</p>
-      <div class="split"><button class="btn sm" data-chkupd>${icon('repeat', 15)} Buscar actualizaciones</button>${['ready', 'available'].includes(updateStatus().state) ? `<button class="btn primary sm" data-instupd>${updateStatus().state === 'ready' ? 'Reiniciar y actualizar' : 'Descargar'}</button>` : ''}</div>
+      <div class="split">${window.native?.readFreezes ? `<button class="btn ghost sm" data-freezes>Copiar informe de congelamientos</button>` : ''}<button class="btn sm" data-chkupd>${icon('repeat', 15)} Buscar actualizaciones</button>${['ready', 'available'].includes(updateStatus().state) ? `<button class="btn primary sm" data-instupd>${updateStatus().state === 'ready' ? 'Reiniciar y actualizar' : 'Descargar'}</button>` : ''}</div>
     </div>
     <div class="card"><div class="card-head"><h2>${icon('device-floppy', 18)} Respaldo</h2></div>
       <p class="small muted">${esc(counts)}</p>
@@ -140,6 +140,7 @@ export function render(el) {
     if (!b) return;
     if (b.dataset.usekcal) { state.settings.calorieGoal = Number(b.dataset.usekcal); sound('complete'); toast('Meta de calorías actualizada'); commit(); }
     else if (b.dataset.useprot) { state.settings.proteinGoal = Number(b.dataset.useprot); sound('complete'); toast('Meta de proteína actualizada'); commit(); }
+    else if ('freezes' in b.dataset) { const t = await window.native.readFreezes(); if (!t.trim()) toast('No hay congelamientos registrados'); else { await navigator.clipboard.writeText(t.split('\n').slice(-60).join('\n')); toast('Informe copiado: pégalo en el chat', { icon: 'check' }); } }
     else if ('chkupd' in b.dataset) {
       el.querySelector('[data-updmsg]').textContent = 'Buscando…';
       const s = await checkForUpdates(true);

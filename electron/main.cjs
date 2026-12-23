@@ -50,6 +50,26 @@ function dailyBackup() {
   } catch (e) { console.error('Copia diaria', e); }
 }
 
+// ---------- Registro de congelamientos (para saber qué los causa) ----------
+const freezeFile = path.join(dataDir, 'congelamientos.txt');
+function logFreeze(text) {
+  const mem = app.getAppMetrics().map((m) => `${m.type} ${Math.round(m.memory.workingSetSize / 1024)} MB ${Math.round(m.cpu.percentCPUUsage)}%`).join(', ');
+  const line = `${new Date().toLocaleString('es-CO')} · v${app.getVersion()} · ${text} · ${mem}\n`;
+  fs.promises.readFile(freezeFile, 'utf8').catch(() => '').then((old) => fs.promises.writeFile(freezeFile, (old + line).split('\n').slice(-200).join('\n'))).catch(() => {});
+}
+function watchFreezes(w) {
+  let since = 0;
+  w.on('unresponsive', () => { since = Date.now(); logFreeze('La ventana dejó de responder'); });
+  w.on('responsive', () => { if (since) logFreeze(`Volvió a responder a los ${Math.round((Date.now() - since) / 1000)} s`); since = 0; });
+  w.webContents.on('render-process-gone', (_e, d) => logFreeze(`Se cerró la interfaz: ${d.reason}`));
+  // Pausas del proceso principal (más de 2 minutos es suspensión, no congelamiento)
+  let last = Date.now();
+  setInterval(() => { const n = Date.now(), lag = n - last - 1000; last = n; if (lag > 1200 && lag < 120000) logFreeze(`El proceso principal se detuvo ${Math.round(lag / 100) / 10} s`); }, 1000);
+}
+ipcMain.on('freeze', (_e, t) => logFreeze(String(t).slice(0, 300)));
+ipcMain.handle('freeze:read', () => fs.promises.readFile(freezeFile, 'utf8').catch(() => ''));
+app.on('child-process-gone', (_e, d) => logFreeze(`Falló un proceso: ${d.type} ${d.reason}`));
+
 function createWindow() {
   const prefs = readPrefs();
   win = new BrowserWindow({
@@ -82,8 +102,12 @@ function createWindow() {
     const b = win.getNormalBounds();
     try { fs.writeFileSync(prefsFile, JSON.stringify({ ...b, maximized: win.isMaximized() })); } catch { /* */ }
   };
-  win.on('resize', savePrefs);
-  win.on('move', savePrefs);
+  // Se guarda al soltar la ventana, no en cada píxel mientras se arrastra
+  let prefsTimer = null;
+  const later = () => { clearTimeout(prefsTimer); prefsTimer = setTimeout(savePrefs, 500); };
+  win.on('resize', later);
+  win.on('move', later);
+  watchFreezes(win);
   win.on('close', (e) => {
     if (!quitting && closeToTray) {
       e.preventDefault();
@@ -117,10 +141,25 @@ function createTray() {
 
 // ---------- Comunicación con la interfaz ----------
 ipcMain.handle('data:read', () => { try { return fs.readFileSync(dataFile, 'utf8'); } catch { return null; } });
-ipcMain.handle('data:write', (_e, text) => { writeAtomic(dataFile, text); return true; });
-ipcMain.on('data:writeSync', (e, text) => { try { writeAtomic(dataFile, text); } catch { /* */ } e.returnValue = true; });
-ipcMain.handle('file:save', (_e, id, b64) => { fs.writeFileSync(path.join(attachDir, safeId(id)), Buffer.from(b64, 'base64')); return true; });
-ipcMain.handle('file:read', (_e, id) => fs.readFileSync(path.join(attachDir, safeId(id))).toString('base64'));
+// Guardar y leer archivos sin detener la app (antes todo se quedaba esperando al disco)
+let writing = Promise.resolve();
+let writeSeq = 0;
+ipcMain.handle('data:write', (_e, text) => {
+  const mine = ++writeSeq;
+  const job = writing.then(async () => {
+    if (mine !== writeSeq) return true; // ya viene una copia más nueva
+    const tmp = dataFile + '.w.tmp';
+    await fs.promises.writeFile(tmp, text, 'utf8');
+    if (mine !== writeSeq) return true;
+    await fs.promises.rename(tmp, dataFile);
+    return true;
+  });
+  writing = job.catch(() => {});
+  return job;
+});
+ipcMain.on('data:writeSync', (e, text) => { writeSeq++; try { writeAtomic(dataFile, text); } catch { /* */ } e.returnValue = true; });
+ipcMain.handle('file:save', async (_e, id, b64) => { await fs.promises.writeFile(path.join(attachDir, safeId(id)), Buffer.from(b64, 'base64')); return true; });
+ipcMain.handle('file:read', async (_e, id) => (await fs.promises.readFile(path.join(attachDir, safeId(id)))).toString('base64'));
 ipcMain.handle('file:exists', (_e, id) => fs.existsSync(path.join(attachDir, safeId(id))));
 ipcMain.handle('http', async (_e, method, url, body) => {
   try {
@@ -342,6 +381,9 @@ function ensureBubble() {
   bubbleWin.setAlwaysOnTop(true, 'screen-saver');
   bubbleWin.setVisibleOnAllWorkspaces(true);
   bubbleWin.loadFile(path.join(__dirname, 'bubble.html'));
+  const b = bubbleWin;
+  b.on('show', () => { if (!b.isDestroyed()) b.webContents.send('visible', true); });
+  b.on('hide', () => { if (!b.isDestroyed()) b.webContents.send('visible', false); });
   bubbleWin.on('closed', () => { bubbleWin = null; });
   return bubbleWin;
 }

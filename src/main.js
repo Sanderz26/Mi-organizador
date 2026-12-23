@@ -193,6 +193,11 @@ async function boot() {
   startPrinterLoop();
   startAlarms();
   startSync();
+  // PC: si la pantalla se queda quieta más de un segundo, se anota en qué sección pasó
+  if (window.native?.logFreeze) {
+    let last = Date.now();
+    setInterval(() => { const n = Date.now(), lag = n - last - 500; last = n; if (lag > 1000 && lag < 120000) window.native.logFreeze(`La interfaz se detuvo ${Math.round(lag / 100) / 10} s en ${parseHash().route}`); }, 500);
+  }
   startCoach({ canTalk: () => assistantFree() && !alarmBusy(), say: (t) => { pauseWake(); speak(t, resumeWake).catch(resumeWake); } });
   if (wakePrefs().on) startWake(onAries);
   onWakeStatus(drawWakeChip);

@@ -20,6 +20,8 @@ env:
 jobs:
   android:
     name: Android (tableta)
+    # Un cambio con "[solo pc]" en el mensaje publica solo el instalador de Windows (la tableta no se entera)
+    if: ${{ !contains(github.event.head_commit.message, '[solo pc]') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -100,7 +102,7 @@ jobs:
   publicar:
     name: Publicar descarga
     needs: [android, windows]
-    if: github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.windows.result == 'success' && (needs.android.result == 'success' || needs.android.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

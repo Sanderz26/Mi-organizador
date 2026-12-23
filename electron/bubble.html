@@ -2,7 +2,7 @@
 <html lang="es"><head><meta charset="utf-8"><title>Aries</title>
 <style>
   html,body{margin:0;background:transparent;overflow:hidden;font-family:"Segoe UI",system-ui,sans-serif;user-select:none}
-  .wrap{position:absolute;right:8px;bottom:8px;display:flex;align-items:center;gap:8px}
+  .wrap{position:absolute;right:8px;bottom:8px;width:max-content;display:flex;align-items:center;gap:8px}
   .cap{max-width:250px;background:#fff;color:#13232b;border:1px solid #d9e4ea;border-radius:16px;padding:10px 14px;font-size:14px;line-height:1.35;box-shadow:0 6px 18px rgba(19,71,91,.18);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
   .cap:empty{display:none}
   .face{position:relative;width:84px;height:84px;margin:10px 0 0 10px;cursor:grab;filter:drop-shadow(0 6px 10px rgba(19,71,91,.25))}
@@ -34,7 +34,9 @@
   B.onState(({ state, text }) => { if (state) st = state; if (text !== undefined && text !== null) $('cap').textContent = text; });
   B.onLevel((l) => { level = Math.max(0, Math.min(1, l)); });
   // La ventana mide justo lo que se ve (sin zonas invisibles que tapen otras apps)
-  const fit = () => { const w = $('wrap'); B.size(Math.ceil(w.offsetWidth + 16), Math.ceil(w.offsetHeight + 16)); };
+  // Solo se avisa cuando el tamaño cambia de verdad: cambiar una ventana transparente cuesta mucho en Windows
+  let sz = '';
+  const fit = () => { const w = $('wrap'), a = Math.ceil(w.offsetWidth + 16), b = Math.ceil(w.offsetHeight + 16); if (sz === a + 'x' + b) return; sz = a + 'x' + b; B.size(a, b); };
   new ResizeObserver(fit).observe($('wrap'));
   fit();
   $('x').addEventListener('mousedown', (e) => e.stopPropagation());
@@ -42,7 +44,14 @@
   // Arrastrar con el mouse (la ventana sigue al puntero); un clic sin mover abre la app
   $('face').addEventListener('mousedown', (e) => { if (e.button !== 0 || e.target.id === 'x') return; e.preventDefault(); B.dragStart(); });
   window.addEventListener('mouseup', () => B.dragEnd());
+  // Escondida no se anima (antes seguía dibujando 60 veces por segundo sin que se viera). Visible, 30 por segundo.
+  let running = false, lastT = 0;
+  B.onVisible((v) => { if (v && !running) { running = true; blinkAt = 0; requestAnimationFrame(frame); } else if (!v) running = false; });
   function frame(t) {
+    if (!running) return;
+    requestAnimationFrame(frame);
+    if (t - lastT < 30) return;
+    lastT = t;
     const listening = st === 'listening', thinking = st === 'thinking' || st === 'transcribing', speaking = st === 'speaking';
     const sp = speaking ? 0.15 + Math.abs(Math.sin(t / 1000 * 11)) * (0.55 + 0.45 * Math.sin(t / 1000 * 2.3)) * 0.75 : 0;
     mouth += (sp - mouth) * 0.35; ring += ((listening ? 0.25 + level * 0.9 : 0) - ring) * 0.2; look += ((thinking ? 1 : 0) - look) * 0.08;
@@ -54,8 +63,6 @@
     $('mouth').setAttribute('opacity', speaking ? 1 : 0); $('mouth').setAttribute('ry', 3 + mouth * 15); $('mouth').setAttribute('rx', 15 + mouth * 5);
     $('smile').setAttribute('opacity', speaking ? 0 : 1);
     $('dots').setAttribute('opacity', thinking ? (0.35 + 0.35 * Math.sin(t / 220)).toFixed(2) : 0);
-    requestAnimationFrame(frame);
   }
-  requestAnimationFrame(frame);
 </script>
 </body></html>

@@ -97,7 +97,7 @@ export function makeBoost() {
     const from = voice ? ng : g, out = new Float32Array(b.length);
     for (let i = 0; i < b.length; i++) out[i] = Math.max(-1, Math.min(1, b[i] * (from + ((ng - from) * i) / b.length)));
     g = ng;
-    return { out, pk };
+    return { out, pk, voice, heard: pk > Math.max(0.004, noise * 5) };
   };
 }
 
@@ -122,7 +122,7 @@ async function openMic() {
   // Detección rápida con resultados parciales (como en la tableta)
   let partialHits = 0;
   rec.on('partialresult', (m) => {
-    lastHeard = Date.now();
+    answered();
     const sens = wakePrefs().sens;
     if (sens >= 0.9) return;
     const has = ` ${m?.result?.partial || ''} `.includes(' aries ');
@@ -130,7 +130,7 @@ async function openMic() {
     if (partialHits >= (sens <= 0.85 ? 1 : 2) && Date.now() - lastWake > 3000) { partialHits = 0; lastWake = Date.now(); onWake?.(); }
   });
   rec.on('result', (m) => {
-    lastHeard = Date.now();
+    answered();
     partialHits = 0;
     const words = m?.result?.result || [];
     const hit = words.find((w) => w.word === 'aries' && (w.conf ?? 1) >= wakePrefs().sens);
@@ -139,13 +139,20 @@ async function openMic() {
   const src = ctx.createMediaStreamSource(stream);
   proc = ctx.createScriptProcessor(4096, 1, 1);
   const boost = makeBoost(), rate = ctx.sampleRate, mine = rec;
+  // Solo se analiza cuando hay sonido (más medio segundo antes y segundo y medio después), y nunca se acumula trabajo:
+  // si el PC está ocupado y el motor se atrasa, se salta audio en vez de hacer fila
+  waiting = 0;
+  let open = 0, before = [];
+  const send = (b) => { if (waiting >= 12) return; waiting++; if (waiting === 1) sentAt = Date.now(); try { mine.acceptWaveformFloat(b, rate); } catch { waiting--; } };
   proc.onaudioprocess = (e) => {
     lastAudio = Date.now();
-    const { out, pk } = boost(e.inputBuffer.getChannelData(0));
-    if (pk > 0) lastSound = lastAudio;
-    try { mine.acceptWaveformFloat(out, rate); } catch { /* */ }
+    const { out, pk, heard } = boost(e.inputBuffer.getChannelData(0));
+    if (pk > 0) { lastSound = lastAudio; muteTries = 0; }
+    if (heard) { if (lastAudio > open) { for (const b of before) send(b); } before = []; open = lastAudio + 1500; }
+    if (lastAudio <= open) send(out);
+    else { before.push(out); if (before.length > 6) before.shift(); }
   };
-  lastAudio = lastSound = lastHeard = Date.now();
+  lastAudio = lastSound = Date.now();
   // Si Windows corta el micrófono (suspensión, cambio de audífonos…), se vuelve a abrir solo
   stream.getAudioTracks().forEach((t) => { t.onended = () => restartMic('el micrófono se desconectó'); });
   src.connect(proc);
@@ -153,7 +160,9 @@ async function openMic() {
   set({ state: 'listening' });
 }
 
-let lastAudio = 0, lastSound = 0, lastHeard = 0, isBusy = null, freeSince = 0;
+let waiting = 0, sentAt = 0, muteTries = 0, reloads = 0;
+const answered = () => { waiting = Math.max(0, waiting - 1); sentAt = Date.now(); };
+let lastAudio = 0, lastSound = 0, isBusy = null, freeSince = 0;
 /** El asistente dice si de verdad está ocupado (dictando, pensando o hablando) */
 export const setWakeBusy = (fn) => { isBusy = fn; };
 let held = false, heldAt = 0, restarting = false;
@@ -182,9 +191,10 @@ setInterval(() => {
   const dead = stream.getAudioTracks().every((t) => t.readyState === 'ended') || Date.now() - lastAudio > 6000;
   if (dead) { restartMic('sin audio'); return; }
   // Micrófono mudo (Windows entrega puro silencio): se vuelve a abrir
-  if (Date.now() - lastSound > 30000) { lastSound = Date.now(); restartMic('micrófono mudo'); return; }
+  // (cada vez más espaciado: si está silenciado a propósito, no se insiste cada 30 s)
+  if (Date.now() - lastSound > Math.min(30 * 60000, 30000 * 4 ** muteTries)) { const n = muteTries + 1; restartMic('micrófono mudo').then(() => { muteTries = n; }); return; }
   // El motor de voz se trabó (llega audio pero no responde): se carga de nuevo
-  if (Date.now() - lastHeard > 15000) { const old = model; model = null; stopMic('loading'); try { old.terminate(); } catch { /* */ } startWake(); }
+  if (waiting > 0 && Date.now() - sentAt > 30000 && reloads < 3) { reloads++; const old = model; model = null; stopMic('loading'); try { old.terminate(); } catch { /* */ } startWake(); }
 }, 8000);
 window.native?.onSystemResume?.(() => { if (!AriesNative && wantRunning) setTimeout(() => restartMic('volvió de suspensión'), 1500); });
 navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (stream && !held) setTimeout(() => restartMic('cambio de micrófono'), 800); });

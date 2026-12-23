@@ -85,6 +85,9 @@ async function doSync() {
 }
 
 /** Sube los adjuntos nuevos y descarga los que faltan en este dispositivo */
+// Un archivo que no se pudo subir se reintenta en media hora, no en cada sincronización
+const failedAt = new Map();
+const canTry = (id) => Date.now() - (failedAt.get(id) || 0) > 30 * 60000;
 async function syncFiles() {
   // Cada archivo recuerda a qué nube se subió, para poder cambiar de método sin perder adjuntos
   const dest = syncMode() === 'google' ? 'g:' + (googleAccount()?.email || '') : 's:' + state.settings.syncUrl.slice(-16);
@@ -93,13 +96,14 @@ async function syncFiles() {
   for (const f of state.files.slice()) {
     const here = await attachmentExists(f);
     if (here && uploadedTo(f) !== dest) {
-      if (f.size > 45 * 1024 * 1024) continue;
+      if (f.size > 45 * 1024 * 1024 || !canTry(f.id)) continue;
       const b64 = await readAttachmentB64(f);
       const r = await backend().putFile(f, b64);
+      if (!r?.ok) failedAt.set(f.id, Date.now());
       if (r?.ok) { const cur = state.files.find((x) => x.id === f.id); if (cur) { cur.cloudAt = dest; cur.cloud = true; marked = true; } }
-    } else if (!here && uploadedTo(f) === dest) {
+    } else if (!here && uploadedTo(f) === dest && canTry(f.id)) {
       const b64 = await backend().getFile(f.id);
-      if (b64) { await writeAttachmentB64(f, b64); got = true; }
+      if (b64) { await writeAttachmentB64(f, b64); got = true; } else failedAt.set(f.id, Date.now());
     }
   }
   if (marked || got) commit();
