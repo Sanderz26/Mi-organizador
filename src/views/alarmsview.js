@@ -3,7 +3,7 @@ import { state, commit, upsert, remove, find } from '../store.js';
 import { icon } from '../icons.js';
 import { esc, formModal, toast, emptyState, uid } from '../util.js';
 import { sound } from '../sound.js';
-import { snoozedList, cancelSnooze, onSnoozes, nextTime, oneOffDate, repeatText, untilText, ringsHere, thisDevice, showRinging, BUILTIN_TONES, DEFAULT_TONE, myTones, toneName, previewTone, stopPreview } from '../alarms.js';
+import { snoozedList, cancelSnooze, onSnoozes, nextTime, oneOffDate, repeatText, untilText, ringsHere, thisDevice, testRing, isWake, WAKE_SNOOZES, CHECK_MIN, BUILTIN_TONES, DEFAULT_TONE, myTones, toneName, previewTone, stopPreview } from '../alarms.js';
 import { alarmMessage, alarmKind, KINDS } from '../alarmtalk.js';
 import { saveAttachment } from '../platform.js';
 import { isAndroid } from '../platform.js';
@@ -31,6 +31,7 @@ export function render(el) {
         </div>
         <div class="small muted" style="margin-top:8px">${esc(repeatText(a))} · ${esc(WHERE[a.where || 'tablet'])}</div>
         <div class="tiny muted" style="margin-top:2px">${icon('volume', 12)} ${esc(toneName(a.tone || DEFAULT_TONE))} · ${a.volume ?? 80}% · ${esc(speechLabel(a))}</div>
+        ${isWake(a) ? `<div class="tiny" style="margin-top:4px;color:var(--accent)">${icon('brain', 12)} Con misión para levantarte</div>` : ''}
         <div class="split" style="margin-top:6px"><span class="tiny ${t ? '' : 'faint'}">${on ? (t ? (ringsHere(a) ? `Suena ${untilText(t)}` : `Suena ${untilText(t)} en ${WHERE[a.where]}`) : 'Ya pasó') : 'Apagada'}</span>${ringsHere(a) ? `<button class="btn ghost sm" data-atry="${esc(a.id)}">${icon('player-play', 14)} Probar</button>` : ''}</div>
       </div>`;
     }).join('')}</div>` : `<div class="card">${emptyState('alarm', 'Todavía no tienes alarmas. También puedes decirle a Aries: "pon una alarma a las 6 de lunes a viernes".', `<button class="btn primary" data-anew>${icon('plus', 16)} Nueva alarma</button>`)}</div>`}
@@ -49,7 +50,7 @@ export function render(el) {
     const un = e.target.closest('[data-unsnooze]');
     if (un) { await cancelSnooze(un.dataset.unsnooze); sound('tap'); paintSnoozed(el); toast('Listo, ya no vuelve a sonar'); return; }
     const tr = e.target.closest('[data-atry]');
-    if (tr) { const a = find('alarms', tr.dataset.atry); if (a) { if (AriesNative) AriesNative.testAlarm({ id: a.id }).catch(() => {}); else showRinging(a, {}); } return; }
+    if (tr) { const a = find('alarms', tr.dataset.atry); if (a) testRing(a); return; }
     const t = e.target.closest('[data-anew],[data-alarm],[data-aperm-go]');
     if (!t) return;
     const d = t.dataset;
@@ -120,6 +121,7 @@ export async function alarmDialog(a = null) {
       { name: 'label', label: 'Nombre', type: 'text', value: x.label, placeholder: 'Levantarme, tomar agua, gimnasio…', hint: 'Del nombre depende lo que te dice Aries al apagarla.' },
       { name: 'days', label: 'Repetir', type: 'checks', value: (x.days || []).map(String), options: DAY_OPTS, hint: 'Si no marcas ningún día, suena una sola vez.' },
       { name: 'where', label: 'Dónde suena', type: 'select', value: x.where || 'tablet', options: Object.entries(WHERE).map(([v, l]) => ({ v, l })) },
+      { name: 'wake', label: 'Es para levantarme', type: 'checkbox', value: isWake(x), hint: `Para apagarla hay que resolver 3 operaciones, se puede posponer solo ${WAKE_SNOOZES.length} veces (${WAKE_SNOOZES.join(' y ')} min) y ${CHECK_MIN} minutos después te pregunta si sigues despierto.` },
       { name: 'snooze', label: 'Posponer (minutos)', type: 'number', value: x.snooze ?? 10, min: 1, step: 1 },
       { type: 'section', label: 'Sonido' },
       { name: 'tone', label: 'Tono', type: 'select', value: toneKey(cur), options: opts },
@@ -138,6 +140,11 @@ export async function alarmDialog(a = null) {
       const modal = form.closest('.modal') || document;
       latest = () => { const cv = { ...val, tone: form.elements.tone.value }; return { ...x, ...cv, tone: toneMap.get(cv.tone) || DEFAULT_TONE, volume: Number(form.elements.volume.value), ramp: form.elements.ramp.checked, vibrate: form.elements.vibrate ? form.elements.vibrate.checked : true }; };
       const live = latest;
+      // "Es para levantarme" sigue al nombre hasta que lo cambies tú
+      const wk = form.elements.wake;
+      if (!wk.dataset.bound) { wk.dataset.bound = '1'; wk.addEventListener('change', () => { wk.dataset.touched = '1'; }); }
+      if (!wk.dataset.touched && typeof x.wake !== 'boolean') wk.checked = alarmKind(val.label) === 'despertar';
+      form.elements.snooze.closest('.field').style.display = wk.checked ? 'none' : '';
       const lab = form.querySelector('label[for="f_volume"]');
       if (lab) lab.textContent = `Volumen: ${val.volume}%`;
       form.elements.message.closest('.field').style.display = val.speech === 'mensaje' ? '' : 'none';
@@ -176,7 +183,7 @@ export async function alarmDialog(a = null) {
   if (!v) return;
   if (v._action === 'delete') { remove('alarms', a.id); commit(); sound('delete'); return; }
   const days = (v.days || []).map(Number);
-  const item = { ...(a || {}), time: v.time, label: v.label.trim(), days, where: v.where, snooze: Math.max(1, Number(v.snooze) || 10), enabled: true,
+  const item = { ...(a || {}), time: v.time, label: v.label.trim(), days, where: v.where, snooze: Math.max(1, Number(v.snooze) || 10), enabled: true, wake: !!v.wake,
     tone: toneMap.get(v.tone) || DEFAULT_TONE, volume: Math.max(0, Math.min(100, Number(v.volume) || 0)), ramp: !!v.ramp, vibrate: v.vibrate !== false, speech: v.speech, message: v.message.trim() };
   delete item.summary;
   item.date = days.length ? '' : oneOffDate(v.time);

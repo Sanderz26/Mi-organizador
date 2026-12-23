@@ -154,6 +154,8 @@ public class AriesPlugin extends Plugin {
         o.put("id", id);
         o.put("launched", launched);
         o.put("locked", p.isLocked());
+        o.put("used", AlarmScheduler.used(p.getContext(), id));
+        o.put("check", id.equals(AlarmRingService.checkId));
         p.notifyListeners("alarm", o, true);
         if (id.equals(MainActivity.pendingAlarm)) MainActivity.pendingAlarm = null;
     }
@@ -229,9 +231,17 @@ public class AriesPlugin extends Plugin {
     @PluginMethod
     public void stopPreview(PluginCall call) { AlarmRingService.stop(getContext()); call.resolve(); }
 
+    /** Alarma de levantarse: volumen durante la misión, y la pregunta de los 7 minutos */
+    @PluginMethod
+    public void alarmLevel(PluginCall call) { AlarmRingService.setLevel(call.getFloat("level", 1f)); call.resolve(); }
+    @PluginMethod
+    public void scheduleCheck(PluginCall call) { AlarmScheduler.scheduleCheck(getContext(), call.getString("id", ""), call.getInt("min", 7)); call.resolve(); }
+    @PluginMethod
+    public void checkOk(PluginCall call) { AlarmRingService.stop(getContext()); call.resolve(); }
+
     /** Hace sonar una alarma ya mismo (para probarla tal cual) */
     @PluginMethod
-    public void testAlarm(PluginCall call) { AlarmScheduler.ring(getContext(), call.getString("id", "")); call.resolve(); }
+    public void testAlarm(PluginCall call) { AlarmScheduler.resetDay(getContext(), call.getString("id", "")); AlarmScheduler.ring(getContext(), call.getString("id", "")); call.resolve(); }
 
     @PluginMethod
     public void stopAlarm(PluginCall call) { AlarmScheduler.stop(getContext(), call.getString("id", "")); call.resolve(); }

@@ -7,6 +7,7 @@ import { award, removeRef, RULES, studyStreak } from '../xp.js';
 import { startTimer, awardStudy } from '../timer.js';
 import { chart, destroyCharts } from '../charts.js';
 import { sound } from '../sound.js';
+import { oralDialog } from './oral.js';
 import { taskDialog, toggleTask } from './tasks.js';
 import { notesBlock, bindNotesBlock } from './notes.js';
 import { examDialog, allExams, examRow, subjectAverage, daysUntil } from './exams.js';
@@ -348,7 +349,7 @@ function renderSubject(el, s) {
 
   el.innerHTML = `
   <div class="page-head"><div><button class="btn ghost sm" data-back style="margin-left:-10px">${icon('arrow-left', 16)} Materias</button><h1 style="display:flex;align-items:center;gap:10px"><span class="dot" style="--c:${esc(s.color)};width:14px;height:14px"></span>${esc(s.name)}</h1><div class="sub" style="margin-top:2px">${esc([semesterOf(s)?.name ? 'Semestre ' + semesterOf(s).name : '', s.teacher].filter(Boolean).join(' · '))}</div></div>
-    <div class="head-actions"><button class="btn primary" data-timer>${icon('player-play', 16)} Estudiar</button><button class="btn" data-extimer>${icon('stopwatch', 16)} Ejercicios</button><button class="btn icon" data-editsub aria-label="Editar materia">${icon('edit')}</button></div></div>
+    <div class="head-actions"><button class="btn primary" data-timer>${icon('player-play', 16)} Estudiar</button><button class="btn" data-oral>${icon('school', 16)} Examen oral</button><button class="btn" data-extimer>${icon('stopwatch', 16)} Ejercicios</button><button class="btn icon" data-editsub aria-label="Editar materia">${icon('edit')}</button></div></div>
   <div class="grid g-side">
     <div class="grid" style="align-content:start">${levelCard(area)}
       <div class="card" style="padding:14px 16px">
@@ -389,6 +390,7 @@ function renderSubject(el, s) {
     if ('back' in d) window.go('estudio');
     else if ('timer' in d) startDialog(s.id);
     else if ('extimer' in d) exerciseTimer(s.id, effTopic);
+    else if ('oral' in d) oralDialog({ subjectId: s.id });
     else if ('editsub' in d) subjectDialog(s);
     else if ('fail' in d) failDialog('sub:' + s.id);
     else if ('bonus' in d) bonusDialog('sub:' + s.id);

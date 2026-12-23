@@ -2,7 +2,7 @@
 import { state, commit, upsert, activeSubjects, subjectName, SUBJECT_COLORS } from '../store.js';
 import { icon } from '../icons.js';
 import { esc, toast, todayKey, norm, weekKey, parseKey, fmtMoney } from '../util.js';
-import { aiConfig, aiReady, complete, buildContext, SYSTEM, parseJsonReply, PROVIDERS, claimsDone } from '../ai.js';
+import { aiConfig, aiReady, complete, buildContext, thinkLevel, SYSTEM, parseJsonReply, PROVIDERS, claimsDone } from '../ai.js';
 import { award, RULES } from '../xp.js';
 import { awardStudy } from '../timer.js';
 import { toggleTask } from './tasks.js';
@@ -18,6 +18,11 @@ import { openApp, quickOpen } from '../launcher.js';
 import { searchDocs, openDoc, readDocText, docsSupported, listFolders } from '../docs.js';
 import { searchMail, gmailReady } from '../gmail.js';
 import { calculate } from '../calc.js';
+import { prepareEdit, applyEdit, undoEdit, kindName } from '../edits.js';
+import { planWeek } from '../planner.js';
+import { openOral, oralDialog } from './oral.js';
+import { pickPhoto, shrink, readPhoto } from '../photo.js';
+import { closeFace } from '../face.js';
 
 const LS = 'organizador-ia-chat';
 let chat = (() => { try { return JSON.parse(localStorage.getItem(LS) || '[]'); } catch { return []; } })();
@@ -56,7 +61,7 @@ const VOICE_MODES = { dictado: 'Voz al dictar', siempre: 'Voz siempre', apagada:
 let voiceMode = (() => { try { return localStorage.getItem(VOICE_LS) || 'dictado'; } catch { return 'dictado'; } })();
 const saveChat = () => { try { localStorage.setItem(LS, JSON.stringify(chat.slice(-40))); } catch { /* */ } };
 
-const SUGGEST = ['¿Qué tengo esta semana?', 'Hazme un plan de estudio para los próximos 3 días', '¿En qué materia voy más atrasado?', 'Almorcé arroz con pollo y ensalada, regístralo', '¿Cómo va el negocio este mes?'];
+const SUGGEST = ['¿Qué tengo esta semana?', 'Hazme un plan de estudio para los próximos 3 días', '¿En qué materia voy más atrasado?', 'Organízame la semana', 'Hazme un examen oral', 'Almorcé arroz con pollo y ensalada, regístralo', '¿Cómo va el negocio este mes?'];
 
 /** Texto simple a HTML seguro: **negrita**, listas con - y saltos de línea */
 function md(text) {
@@ -89,7 +94,7 @@ function actionLabel(a) {
   switch (a.tipo) {
     case 'tarea': return { ic: 'checklist', t: `Tarea: ${a.titulo || ''}`, s: [when, sub].filter(Boolean).join(' · ') };
     case 'completar_tarea': { const t = findPendingTask(a.titulo || ''); return { ic: 'circle-check', t: `Completar: ${t?.title || a.titulo || ''}`, s: t ? 'Tarea pendiente' : 'No encontré esa tarea pendiente' }; }
-    case 'evento': return { ic: a.subtipo === 'cumpleanos' ? 'cake' : 'calendar-event', t: `${a.subtipo === 'cumpleanos' ? 'Cumpleaños' : a.subtipo === 'reunion' ? 'Reunión' : 'Evento'}: ${a.titulo || ''}`, s: [when, a.lugar].filter(Boolean).join(' · ') };
+    case 'evento': return { ic: a.subtipo === 'cumpleanos' ? 'cake' : 'calendar-event', t: `${a.subtipo === 'cumpleanos' ? 'Cumpleaños' : a.subtipo === 'reunion' ? 'Reunión' : 'Evento'}: ${a.titulo || ''}`, s: [when + (a.hora && a.hora_fin ? '-' + a.hora_fin : ''), a.lugar].filter(Boolean).join(' · ') };
     case 'examen': return { ic: 'school', t: `Examen: ${a.titulo || ''}`, s: [when, sub, (a.temas || []).join(', ')].filter(Boolean).join(' · ') };
     case 'materia': return { ic: 'book', t: `Materia: ${a.nombre || ''}`, s: [a.profesor, a.creditos ? a.creditos + ' créditos' : '', (a.horario || []).map((h) => `${h.dia} ${h.inicio}-${h.fin}`).join(', ')].filter(Boolean).join(' · ') };
     case 'tema': return { ic: 'list-details', t: `Tema: ${a.nombre || ''}`, s: [sub, a.fecha_examen ? 'examen ' + a.fecha_examen : ''].filter(Boolean).join(' · ') };
@@ -108,6 +113,10 @@ function actionLabel(a) {
     case 'olvidar': { const m = findMemory(a.texto || ''); return { ic: 'trash', t: `Olvidar: ${m?.text || a.texto || ''}`, s: m ? 'Se borra de la memoria del asistente' : 'No encontré ese recuerdo' }; }
     case 'alarma': return { ic: 'alarm', t: `Alarma ${a.hora || ''}${a.titulo ? ' · ' + a.titulo : ''}`, s: [(a.dias || []).length ? a.dias.join(', ') : a.fecha ? 'una vez · ' + a.fecha : 'una vez', { tablet: 'tableta', pc: 'PC', ambos: 'tableta y PC' }[a.dispositivo || 'tablet']].filter(Boolean).join(' · ') };
     case 'quitar_alarma': { const m = matchAlarm(a); return { ic: 'alarm-off', t: `Apagar alarma ${m ? m.time + (m.label ? ' · ' + m.label : '') : a.hora || a.titulo || ''}`, s: m ? '' : 'No encontré esa alarma' }; }
+    case 'editar': return { ic: a._err ? 'alert-triangle' : 'edit', t: `Cambiar ${kindName(a.que).toLowerCase()}: ${a._title || a.buscar || ''}`, s: a._err || a._diff || '' };
+    case 'borrar': return { ic: a._err ? 'alert-triangle' : 'trash', t: `Borrar ${kindName(a.que).toLowerCase()}: ${a._title || a.buscar || ''}`, s: a._err || a._date || '' };
+    case 'plan_semana': return { ic: 'calendar', t: 'Plan de la semana', s: '' };
+    case 'examen_oral': return { ic: 'school', t: `Examen oral${a.materia ? ': ' + a.materia : ''}`, s: a.tema || '' };
     case 'gasto': return { ic: 'cash', t: `${a.inversion ? 'Inversión' : 'Gasto'}: ${a.concepto || ''}`, s: [a.valor ? fmtMoney(a.valor) : '', a.categoria].filter(Boolean).join(' · ') };
     default: return null;
   }
@@ -117,12 +126,13 @@ function actionLabel(a) {
 function runAction(a) {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(a.fecha || '') ? a.fecha : '';
   const time = /^\d{2}:\d{2}$/.test(a.hora || '') ? a.hora : '';
+  if (a.tipo === 'editar' || a.tipo === 'borrar') { applyEdit(a); return; }
   if (a.tipo === 'tarea') {
     const subjectId = findSubject(a.materia);
     upsert('tasks', { title: a.titulo || 'Tarea', due: date, dueTime: time, subjectId, category: subjectId ? 'estudio' : 'general', priority: ['alta', 'media', 'baja'].includes(a.prioridad) ? a.prioridad : 'media', reminderMins: Number.isFinite(a.recordatorio_min) ? a.recordatorio_min : state.settings.defaultReminderMins, done: false, created: todayKey(), subtasks: [] });
   } else if (a.tipo === 'evento') {
     const type = ['evento', 'reunion', 'cumpleanos', 'fecha'].includes(a.subtipo) ? a.subtipo : 'evento';
-    upsert('events', { type, title: a.titulo || 'Evento', date: date || todayKey(), time, place: a.lugar || '', repeat: type === 'cumpleanos' ? 'yearly' : '', reminderMins: Number.isFinite(a.recordatorio_min) ? a.recordatorio_min : type === 'cumpleanos' ? 1440 : state.settings.defaultReminderMins });
+    upsert('events', { type, title: a.titulo || 'Evento', date: date || todayKey(), time, endTime: isTime(a.hora_fin) ? a.hora_fin : '', ...(a.plan ? { plan: true, planKind: a.planKind || '', subjectId: a.subjectId || '', taskId: a.taskId || '', saleId: a.saleId || '' } : {}), place: a.lugar || '', repeat: type === 'cumpleanos' ? 'yearly' : '', reminderMins: Number.isFinite(a.recordatorio_min) ? a.recordatorio_min : type === 'cumpleanos' ? 1440 : state.settings.defaultReminderMins });
   } else if (a.tipo === 'examen') {
     const subjectId = findSubject(a.materia);
     const topicIds = [];
@@ -139,6 +149,9 @@ function runAction(a) {
   } else if (a.tipo === 'materia') {
     if (!a.nombre) throw new Error('Falta el nombre');
     const schedule = (a.horario || []).map((h) => ({ day: dayNum(h.dia), start: isTime(h.inicio) ? h.inicio : '', end: isTime(h.fin) ? h.fin : '', room: h.salon || '' })).filter((h) => h.day !== undefined && h.start);
+    // Si la materia ya existe (por ejemplo, al leer la foto del horario) se actualiza en vez de duplicarla
+    const same = activeSubjects().find((s) => norm(s.name) === norm(a.nombre));
+    if (same) { upsert('subjects', { ...same, ...(schedule.length ? { schedule } : {}), ...(a.profesor ? { teacher: a.profesor } : {}), ...(Number(a.creditos) ? { credits: Number(a.creditos) } : {}), ...(Number(a.meta_horas) ? { goalHours: Number(a.meta_horas) } : {}) }); return; }
     upsert('subjects', { name: a.nombre, teacher: a.profesor || '', credits: Number(a.creditos) || '', goalHours: Number(a.meta_horas) || '', color: SUBJECT_COLORS[state.subjects.length % SUBJECT_COLORS.length], semesterId: state.settings.currentSemester, schedule });
   } else if (a.tipo === 'tema') {
     const subjectId = findSubject(a.materia);
@@ -200,12 +213,20 @@ function matchAlarm(a) {
 }
 
 // ---------- Acciones inmediatas y consultas ----------
-const INSTANT = new Set(['abrir_app', 'abrir', 'abrir_documento']);
+const INSTANT = new Set(['abrir_app', 'abrir', 'abrir_documento', 'examen_oral']);
 const LOOKUPS = new Set(['calcular', 'buscar_correos', 'buscar_documentos', 'leer_documento']);
 
 async function runInstant(a) {
   if (a.tipo === 'abrir_app') return `Abrí ${await openApp(a.app || '')}.`;
   if (a.tipo === 'abrir') return quickOpen(a);
+  if (a.tipo === 'examen_oral') {
+    if (faceMini() && AriesNative) throw new Error('Para el examen oral, abre la app y pídemelo ahí.');
+    window.native?.showWindow?.();
+    const subjectId = findSubject(a.materia);
+    // Se abre cuando termine de dibujarse la respuesta
+    setTimeout(() => { if (faceOpen()) closeFace(); if (subjectId) openOral({ subjectId, topic: a.tema || '', n: a.preguntas }); else oralDialog({ topic: a.tema || '' }); }, 50);
+    return 'Abrí el examen oral.';
+  }
   if (a.tipo === 'abrir_documento') {
     const [d] = await searchDocs(a.nombre || '', 1);
     if (!d) throw new Error(`No encontré un documento llamado "${a.nombre}".`);
@@ -271,14 +292,16 @@ function runProposals(list, { force = false } = {}) {
   const done = [], failed = [], risky = [];
   for (const a of list) {
     if (DANGER.has(a.tipo) && !force) { risky.push(a); continue; }
-    try { runAction(a); a._done = true; done.push(actionLabel(a)?.t || a.tipo); }
+    try { runAction(a); a._done = true; done.push(a.tipo === 'editar' ? `cambié ${a._title} (${a._diff})` : actionLabel(a)?.t || a.tipo); }
     catch (err) { failed.push(`${actionLabel(a)?.t || a.tipo}${err?.message ? ' (' + err.message + ')' : ''}`); }
   }
   if (done.length) { sound('complete'); commit(); }
   const parts = [];
-  if (done.length) parts.push(`Listo, ${done.length === 1 ? 'quedó agregado' : 'quedaron agregados'}: ${listJoin(done)}.`);
+  const changed = list.some((a) => a._done && a.tipo === 'editar');
+  if (done.length > 4) parts.push(`Listo, quedaron ${done.length} cosas ${changed ? 'actualizadas' : 'agregadas'}.`);
+  else if (done.length) parts.push(changed ? `Listo: ${listJoin(done)}.` : `Listo, ${done.length === 1 ? 'quedó agregado' : 'quedaron agregados'}: ${listJoin(done)}.`);
   if (failed.length) parts.push(`No pude con: ${listJoin(failed)}.`);
-  if (risky.length) parts.push(`${listJoin(risky.map((a) => actionLabel(a)?.t || a.tipo))} necesita que lo confirmes con el botón, porque no se puede deshacer.`);
+  if (risky.length) parts.push(`${listJoin(risky.map((a) => actionLabel(a)?.t || a.tipo))} necesita que lo confirmes con el botón, por seguridad.`);
   return parts.join(' ') || 'No había nada pendiente por agregar.';
 }
 
@@ -313,13 +336,21 @@ async function send(el, text, { byVoice = false } = {}) {
     const spoken = (byVoice && voiceMode !== 'apagada') || voiceMode === 'siempre';
     const pendNote = pend ? `\n\n# Propuestas pendientes de confirmar\nEn tu respuesta anterior propusiste esto y el usuario aún no lo ha confirmado:\n${pend.open.map((a, i) => `${i + 1}. ${actionLabel(a)?.t}${actionLabel(a)?.s ? ' (' + actionLabel(a).s + ')' : ''}`).join('\n')}\nSi el usuario acepta o rechaza algunas (por ejemplo "solo la primera" o "todas menos el examen"), agrega al JSON "confirmar": [números] con las que acepta y "descartar": [números] con las que rechaza, y en "respuesta" dile en una frase qué se agregó. No las repitas en "acciones". Si pide cambiar algo de una propuesta, descártala y propón la versión corregida en "acciones".` : '';
     const caps = `\n\n# Este dispositivo\nGmail conectado: ${gmailReady() ? 'sí' : 'no'}. Puede abrir apps y documentos: ${docsSupported() ? 'sí' : 'no (solo en la app instalada)'}.`;
-    const system = SYSTEM + pendNote + caps + (spoken ? '\n\n# Respuesta hablada\nEsta respuesta se va a leer en voz alta. Escribe "respuesta" como hablaría una persona: frases cortas y naturales, en tono cercano, sin listas, viñetas, negritas, emojis ni símbolos. Máximo 3 o 4 frases, salvo que te pidan más detalle.' : '') + '\n\n# Datos del usuario\n' + buildContext(text, PROVIDERS[cfg.provider].budget);
-    const history = chat.slice(-9).map((m) => ({ role: m.role, content: m.role === 'assistant' ? JSON.stringify({ respuesta: m.content, acciones: [] }) : m.content }));
-    let reply = parseJsonReply(await complete({ system, messages: history }));
+    const prev = chat.slice(0, -1).filter((m) => m.role === 'user').at(-1)?.content || '';
+    const effort = thinkLevel(text);
+    const makeSystem = (budget) => SYSTEM + pendNote + caps + (spoken ? '\n\n# Respuesta hablada\nEsta respuesta se va a leer en voz alta. Escribe "respuesta" como hablaría una persona: frases cortas y naturales, en tono cercano, sin listas, viñetas, negritas, emojis ni símbolos. Máximo 3 o 4 frases, salvo que te pidan más detalle.' : '') + '\n\n# Datos del usuario\n' + buildContext(text, budget, { recent: prev });
+    let system = makeSystem(PROVIDERS[cfg.provider].budget);
+    const history = chat.slice(-7).filter((m) => !m.error).map((m) => { const c = String(m.content).slice(0, 1500); return { role: m.role, content: m.role === 'assistant' ? JSON.stringify({ respuesta: c, acciones: [] }) : c }; });
+    // Si la pregunta no cabe en el límite del proveedor, se intenta con menos datos y sin pensar de más
+    const ask = async (messages) => {
+      try { return parseJsonReply(await complete({ system, messages, effort })); }
+      catch (e) { if (!e.tooBig) throw e; system = makeSystem(3500); return parseJsonReply(await complete({ system, messages: messages.slice(-3) })); }
+    };
+    let reply = await ask(history);
     let actions = (Array.isArray(reply.acciones) ? reply.acciones : []).filter((a) => actionLabel(a));
     if (!actions.length && claimsDone(reply.respuesta)) {
       // El modelo dijo que lo hizo pero no mandó acciones: se le pide corregir una vez
-      reply = parseJsonReply(await complete({ system, messages: [...history, { role: 'assistant', content: JSON.stringify(reply) }, { role: 'user', content: 'No incluiste ninguna acción en "acciones", así que no se creó nada en la app. Responde de nuevo con el mismo JSON pero incluyendo las acciones necesarias según los tipos disponibles, o explica que no es posible.' }] }));
+      reply = await ask([...history, { role: 'assistant', content: JSON.stringify(reply) }, { role: 'user', content: 'No incluiste ninguna acción en "acciones", así que no se creó nada en la app. Responde de nuevo con el mismo JSON pero incluyendo las acciones necesarias según los tipos disponibles, o explica que no es posible.' }]);
       actions = (Array.isArray(reply.acciones) ? reply.acciones : []).filter((a) => actionLabel(a));
       if (!actions.length && claimsDone(reply.respuesta)) reply.respuesta = String(reply.respuesta) + '\n\n**Ojo:** no se agregó nada en la app. Intenta pedírmelo con más detalle.';
     }
@@ -332,9 +363,10 @@ async function send(el, text, { byVoice = false } = {}) {
       const results = [];
       for (const a of looks) results.push(await runLookup(a));
       convo = [...convo, { role: 'assistant', content: JSON.stringify(reply) }, { role: 'user', content: '[Resultados de la app]\n' + results.join('\n\n') + '\n\nCon esto, responde ahora al usuario (usa exactamente los números que dio la calculadora). No repitas las mismas consultas.' }];
-      reply = parseJsonReply(await complete({ system, messages: convo }));
+      reply = await ask(convo);
     }
     actions = (Array.isArray(reply.acciones) ? reply.acciones : []).filter((a) => actionLabel(a) && !LOOKUPS.has(a.tipo));
+    actions = expandActions(actions, reply);
     // Abrir apps, enlaces y documentos: de inmediato
     const instantNotes = [];
     for (const a of actions.filter((x) => INSTANT.has(x.tipo))) {
@@ -373,6 +405,62 @@ async function send(el, text, { byVoice = false } = {}) {
   saveChat();
   draw(el);
 }
+
+/** Arma el plan de la semana y resuelve qué registro se va a cambiar o borrar */
+function expandActions(actions, reply) {
+  const out = [];
+  for (const a of actions) {
+    if (a.tipo === 'plan_semana') {
+      const evs = planWeek(a);
+      if (evs.length) reply.respuesta = `Te armé ${evs.length === 1 ? 'un bloque' : `${evs.length} bloques`} en tus huecos libres: ${planSummary(evs)}. ¿Los confirmo?`;
+      else reply.respuesta = 'Revisé tu semana y no encontré huecos libres o cosas por planear. Si quieres, dime entre qué horas puedes.';
+      out.push(...evs);
+    } else if (a.tipo === 'editar' || a.tipo === 'borrar') out.push(prepareEdit(a));
+    else out.push(a);
+  }
+  // Si no se encontró lo que hay que cambiar, se dice en voz alta en vez de pedir confirmar algo imposible
+  const bad = out.filter((a) => a._err && (a.tipo === 'editar' || a.tipo === 'borrar'));
+  if (bad.length) reply.respuesta = [bad.length === out.length ? '' : String(reply.respuesta || ''), bad.map((a) => a._err + '.').join(' ')].filter(Boolean).join(' ');
+  return out.filter((a) => !bad.includes(a));
+}
+function planSummary(evs) {
+  const c = {};
+  for (const e of evs) { const k = { gym: 'de gimnasio', estudio: 'de estudio', tarea: 'para tareas', pedido: 'para pedidos' }[e.planKind] || 'más'; c[k] = (c[k] || 0) + 1; }
+  return listJoin(Object.entries(c).map(([k, n]) => `${n} ${k}`));
+}
+
+/** Foto → datos: la IA lee la imagen y propone lo que hay que agregar */
+async function sendPhoto(el) {
+  if (busy) return;
+  const file = await pickPhoto();
+  if (!file || busy) return;
+  const input = el.querySelector('[data-in]');
+  const text = input?.value.trim() || '';
+  if (input) input.value = '';
+  stopSpeaking();
+  chat.push({ role: 'user', content: `[Foto] ${text || 'Conviértela en datos'}` });
+  busy = true;
+  draw(el);
+  try {
+    const reply = await readPhoto(await shrink(file), text);
+    const list = (Array.isArray(reply.acciones) ? reply.acciones : []).filter((a) => PHOTO_OK.has(a?.tipo) && actionLabel(a));
+    chat.push({ role: 'assistant', content: String(reply.respuesta || '').trim() || (list.length ? 'Encontré esto. ¿Lo confirmo?' : 'No encontré datos para agregar en esa foto.'), at: Date.now(), actions: list.map((a) => ({ ...a, _id: Math.random().toString(36).slice(2), _done: false })) });
+    sound('xp');
+  } catch (e) {
+    chat.push({ role: 'assistant', content: e.message || 'No se pudo leer la foto.', error: true });
+    sound('error');
+  }
+  busy = false;
+  saveChat();
+  draw(currentEl?.isConnected ? currentEl : el);
+}
+const PHOTO_OK = new Set(['materia', 'examen', 'evento', 'tarea', 'gasto', 'nota', 'comida']);
+
+/** ¿Aries puede hablar sin interrumpir? */
+export const assistantFree = () => micState === 'idle' && !busy && !isSpeaking() && !faceOpen();
+/** Abre el chat con una pregunta ya hecha */
+export function askAssistant(text) { queued = text; if (location.hash === '#asistente') window.dispatchEvent(new Event('hashchange')); else window.go('asistente'); }
+let queued = '';
 
 function setMic(el, st, level = 0) {
   micState = st;
@@ -440,7 +528,7 @@ function draw(el) {
   if (!box) return;
   box.innerHTML = chat.length ? chat.map((m, i) => m.role === 'user'
     ? `<div class="msg me">${esc(m.content)}</div>`
-    : `<div class="msg ai ${m.error ? 'err' : ''}">${md(m.content)}${(m.actions || []).length ? `<div class="acts">${m.actions.map((a) => { const L = actionLabel(a); return `<div class="act">${icon(L.ic, 17)}<div class="grow"><div class="title">${esc(L.t)}</div>${L.s ? `<div class="meta">${esc(L.s)}</div>` : ''}</div>${a._done ? `<span class="pill ok">${icon('check', 12)} ${a.tipo === 'recordar' ? 'Recordado' : INSTANT.has(a.tipo) ? 'Hecho' : 'Agregado'}</span>` : a._dropped ? '<span class="pill">Descartado</span>' : `<button class="btn sm primary" data-act="${i}:${esc(a._id)}">Agregar</button>`}</div>`; }).join('')}${m.actions.filter((a) => !a._done && !a._dropped).length > 1 ? `<button class="btn sm" data-actall="${i}" style="align-self:flex-start">Agregar todo</button>` : ''}</div>` : ''}</div>`).join('')
+    : `<div class="msg ai ${m.error ? 'err' : ''}">${md(m.content)}${(m.actions || []).length ? `<div class="acts">${m.actions.map((a) => { const L = actionLabel(a); return `<div class="act">${icon(L.ic, 17)}<div class="grow"><div class="title">${esc(L.t)}</div>${L.s ? `<div class="meta">${esc(L.s)}</div>` : ''}</div>${a._done ? `<span class="pill ok">${icon('check', 12)} ${a.tipo === 'recordar' ? 'Recordado' : INSTANT.has(a.tipo) ? 'Hecho' : a.tipo === 'editar' ? 'Cambiado' : a.tipo === 'borrar' ? 'Borrado' : 'Agregado'}</span>${a._before ? `<button class="btn ghost sm" data-undo="${i}:${esc(a._id)}">Deshacer</button>` : ''}` : a._dropped ? '<span class="pill">Descartado</span>' : `<button class="btn sm ${a.tipo === 'borrar' ? 'danger' : 'primary'}" data-act="${i}:${esc(a._id)}">${a.tipo === 'editar' ? 'Cambiar' : a.tipo === 'borrar' ? 'Borrar' : 'Agregar'}</button>`}</div>`; }).join('')}${m.actions.filter((a) => !a._done && !a._dropped && a.tipo !== 'borrar').length > 1 ? `<button class="btn sm" data-actall="${i}" style="align-self:flex-start">Aceptar todo</button>` : ''}</div>` : ''}</div>`).join('')
     + (busy ? `<div class="msg ai typing"><span></span><span></span><span></span></div>` : '')
     : `<div class="empty">${icon('sparkles', 30)}<div>Pregúntame por tu semana, pídeme que agende algo o cuéntame qué comiste.</div></div>`;
   box.scrollTop = box.scrollHeight;
@@ -462,7 +550,7 @@ export function render(el) {
     <div class="card chatcard">
       <div class="msgs" data-msgs></div>
       <div class="chips" data-sugg>${SUGGEST.map((s) => `<button class="chip" data-s="${esc(s)}">${esc(s)}</button>`).join('')}</div>
-      <form class="chatbar" data-form><button type="button" class="btn icon mic ${micState}" data-mic aria-label="Hablar">${icon('microphone', 20)}</button><textarea data-in rows="1" placeholder="Escribe o toca el micrófono para hablar"></textarea><button class="btn primary icon" data-send aria-label="Enviar">${icon('send', 18)}</button></form>
+      <form class="chatbar" data-form><button type="button" class="btn icon mic ${micState}" data-mic aria-label="Hablar">${icon('microphone', 20)}</button><button type="button" class="btn icon" data-photo aria-label="Leer una foto" title="Leer una foto: horario, factura, tablero…">${icon('camera', 20)}</button><textarea data-in rows="1" placeholder="Escribe o toca el micrófono para hablar"></textarea><button class="btn primary icon" data-send aria-label="Enviar">${icon('send', 18)}</button></form>
       <p class="tiny faint">Lo que preguntes se envía a ${esc(PROVIDERS[cfg.provider].name)} junto con un resumen de tus datos para poder responder. Revisa las acciones antes de agregarlas.</p>
     </div>`;
   draw(el);
@@ -484,17 +572,24 @@ export function render(el) {
     }
     else if (b.dataset.s) send(el, b.dataset.s);
     else if ('clear' in b.dataset) { chat = []; saveChat(); draw(el); }
+    else if ('photo' in b.dataset) sendPhoto(el);
+    else if (b.dataset.undo) {
+      const [mi, aid] = b.dataset.undo.split(':');
+      const a = chat[Number(mi)]?.actions.find((x) => x._id === aid);
+      if (a) { try { undoEdit(a); a._done = false; a._dropped = true; delete a._before; saveChat(); sound('tap'); toast('Listo, quedó como antes'); commit(); } catch (err) { toast(err.message); } }
+    }
     else if (b.dataset.act || b.dataset.actall) {
       const [mi, aid] = (b.dataset.act || b.dataset.actall + ':').split(':');
       const m = chat[Number(mi)];
-      const list = aid ? m.actions.filter((a) => a._id === aid) : m.actions.filter((a) => !a._done && !a._dropped);
+      const list = aid ? m.actions.filter((a) => a._id === aid) : m.actions.filter((a) => !a._done && !a._dropped && a.tipo !== 'borrar');
       let ok = 0;
       for (const a of list) { try { runAction(a); a._done = true; delete a._dropped; ok++; } catch (err) { toast(`No se pudo: ${actionLabel(a)?.t || ''}${err?.message ? ' (' + err.message + ')' : ''}`); } }
-      if (ok) { sound('complete'); toast(ok === 1 ? 'Agregado' : `${ok} elementos agregados`, { icon: 'check' }); }
+      if (ok) { sound('complete'); toast(ok === 1 ? { editar: 'Cambiado', borrar: 'Borrado' }[list[0].tipo] || 'Agregado' : `${ok} elementos listos`, { icon: 'check' }); }
       saveChat();
       commit();
     }
   };
-  if (voicePending) { voicePending = false; setTimeout(() => toggleMic(el, { fromWake: true, fresh: true }), 0); }
+  if (queued) { const q = queued; queued = ''; setTimeout(() => send(el, q), 0); }
+  else if (voicePending) { voicePending = false; setTimeout(() => toggleMic(el, { fromWake: true, fresh: true }), 0); }
   else if (window.innerWidth > 860) input.focus();
 }

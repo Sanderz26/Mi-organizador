@@ -7,7 +7,8 @@ import { icon } from './icons.js';
 import { esc, todayKey, toKey, parseKey, DAYS } from './util.js';
 import { agendaFor } from './agenda.js';
 import { speak, stopSpeaking } from './voice.js';
-import { alarmMessage } from './alarmtalk.js';
+import { alarmMessage, alarmKind } from './alarmtalk.js';
+import { startMission, startCheck, askFirstTask } from './wakeup.js';
 import { attachmentUrl } from './platform.js';
 
 export const DAY_SHORT = ['D', 'L', 'M', 'X', 'J', 'V', 'S'];
@@ -22,6 +23,12 @@ export function toneName(t) {
 }
 export const thisDevice = () => (isAndroid ? 'tablet' : 'pc');
 export const ringsHere = (a) => a.where === 'ambos' || (a.where || 'tablet') === thisDevice();
+
+// ---------- Alarmas para levantarse: misión, límite al posponer y "¿sigues despierto?" ----------
+export const WAKE_SNOOZES = [9, 5]; // minutos de cada pospuesta; después ya no se puede
+export const CHECK_MIN = 7;
+/** ¿Es para levantarse? Lo que elegiste en la alarma, o según el nombre */
+export const isWake = (a) => (typeof a?.wake === 'boolean' ? a.wake : alarmKind(a?.label) === 'despertar');
 
 /** Próxima vez que suena (ms) o 0 si ya no va a sonar */
 export function nextTime(a, from = Date.now()) {
@@ -87,7 +94,7 @@ export function daySummary() {
 }
 
 /** Lo que necesita Android para programar y hacer sonar una alarma */
-export const nativeAlarm = (a) => ({ id: a.id, time: a.time, days: a.days || [], date: a.days?.length ? '' : a.date || '', label: a.label || '', enabled: a.enabled !== false, snooze: Number(a.snooze) || 10, volume: a.volume ?? 80, ramp: a.ramp !== false, vibrate: a.vibrate !== false, tone: a.tone || DEFAULT_TONE });
+export const nativeAlarm = (a) => ({ id: a.id, wake: isWake(a), time: a.time, days: a.days || [], date: a.days?.length ? '' : a.date || '', label: a.label || '', enabled: a.enabled !== false, snooze: Number(a.snooze) || 10, volume: a.volume ?? 80, ramp: a.ramp !== false, vibrate: a.vibrate !== false, tone: a.tone || DEFAULT_TONE });
 
 // ---------- Sincronización con la tableta (las programa Android) ----------
 let lastSig = '';
@@ -109,8 +116,16 @@ function retireOld() {
   if (changed) commit();
 }
 
+// PC: cuántas veces se pospuso hoy y a qué hora toca preguntar si sigues despierto
+const DAYLOG = 'organizador-alarma-dia';
+const dayInfo = (() => { try { return JSON.parse(localStorage.getItem(DAYLOG) || '{}'); } catch { return {}; } })();
+const saveDay = () => { try { localStorage.setItem(DAYLOG, JSON.stringify(dayInfo)); } catch { /* */ } };
+
 // ---------- Sonando ----------
 let ringing = null; // { a, el, stopSound, opts }
+let checking = null; // { a, close }
+/** ¿Hay una alarma en pantalla? (para que nada más hable encima) */
+export const alarmBusy = () => !!ringing || !!checking;
 // PC: id → hora a la que vuelve a sonar (se guarda por si cierras la app)
 const SNZ = 'organizador-pospuestas';
 const snoozes = (() => { try { return JSON.parse(localStorage.getItem(SNZ) || '{}'); } catch { return {}; } })();
@@ -140,8 +155,8 @@ async function toneSrc(t) {
 
 /** PC: suena el tono elegido en bucle, con su volumen y subiendo poco a poco (en la tableta suena Android) */
 function startLoopSound(a, { preview = false } = {}) {
-  if (isAndroid) return () => {};
-  let alive = true, au = null, ramp = 0;
+  if (isAndroid) { const st = () => {}; st.level = (k) => AriesNative?.alarmLevel({ level: k }).catch(() => {}); return st; }
+  let alive = true, au = null, ramp = 0, level = 1;
   const target = Math.max(0.05, Math.min(1, (a.volume ?? 80) / 100));
   toneSrc(a.tone || DEFAULT_TONE).then((src) => {
     if (!alive) return;
@@ -150,9 +165,12 @@ function startLoopSound(a, { preview = false } = {}) {
     const ramps = !preview && a.ramp !== false;
     au.volume = ramps ? target * 0.12 : target;
     au.play().catch(() => {});
-    if (ramps) ramp = setInterval(() => { if (!au) return; au.volume = Math.min(target, au.volume + target * 0.03); if (au.volume >= target) clearInterval(ramp); }, 1000);
+    if (ramps) ramp = setInterval(() => { if (!au || level < 1) return; au.volume = Math.min(target, au.volume + target * 0.03); if (au.volume >= target) clearInterval(ramp); }, 1000);
   });
-  return () => { alive = false; clearInterval(ramp); if (au) { au.pause(); au.src = ''; au = null; } };
+  // Mientras resuelves la misión baja el volumen; si fallas o te quedas quieto, vuelve a todo volumen
+  const stop = () => { alive = false; clearInterval(ramp); if (au) { au.pause(); au.src = ''; au = null; } };
+  stop.level = (k) => { level = k; if (k >= 1) clearInterval(ramp); if (au) au.volume = Math.max(0.02, Math.min(1, target * k)); };
+  return stop;
 }
 
 let previewStop = null;
@@ -170,6 +188,10 @@ export function showRinging(a, opts = {}) {
   if (!a) return;
   if (ringing?.a.id === a.id) { ringing.opts = { ...ringing.opts, ...opts }; return; }
   if (ringing) closeRinging(false);
+  if (checking) { checking.close(); checking = null; }
+  const wake = isWake(a);
+  const used = opts.used ?? (dayInfo[a.id]?.d === todayKey() ? dayInfo[a.id].n || 0 : 0);
+  const snz = wake ? WAKE_SNOOZES[used] || 0 : Number(a.snooze) || 10;
   window.native?.showWindow?.();
   const el = document.createElement('div');
   el.className = 'face-ov alarm-ov';
@@ -182,14 +204,19 @@ export function showRinging(a, opts = {}) {
       <div class="face-reply" data-asum></div>
     </div>
     <div class="alarm-btns">
-      <button class="btn lg" data-asnooze>${icon('zzz', 20)} Posponer ${Number(a.snooze) || 10} min</button>
+      ${snz ? `<button class="btn lg" data-asnooze>${icon('zzz', 20)} Posponer ${snz} min${wake ? (used + 1 >= WAKE_SNOOZES.length ? ' (última)' : '') : ''}</button>` : ''}
       <button class="btn primary lg" data-aoff>${icon('alarm-off', 20) || icon('x', 20)} Apagar</button>
     </div>`;
   document.body.appendChild(el);
   document.body.classList.add('face-on');
-  ringing = { a, el, stopSound: startLoopSound(a), opts };
-  el.querySelector('[data-aoff]').onclick = () => dismiss();
-  el.querySelector('[data-asnooze]').onclick = () => snooze();
+  ringing = { a, el, stopSound: startLoopSound(a), opts, wake, used, snz };
+  const me = ringing;
+  el.querySelector('[data-aoff]').onclick = () => {
+    if (!wake) { dismiss(); return; }
+    startMission(el, { level: (k) => me.stopSound.level?.(k), alive: () => ringing === me, onDone: () => { if (ringing === me) dismiss(); } });
+  };
+  const sb = el.querySelector('[data-asnooze]');
+  if (sb) sb.onclick = () => snooze();
   // Si nadie la apaga en 10 minutos, se calla sola (como en Android)
   ringing.auto = setTimeout(() => closeRinging(true), 10 * 60000);
 }
@@ -199,6 +226,7 @@ function closeRinging(finish = true) {
   const r = ringing;
   ringing = null;
   clearTimeout(r.auto);
+  clearTimeout(r.bye);
   r.stopSound();
   r.el.classList.add('closing');
   setTimeout(() => r.el.remove(), 220);
@@ -215,8 +243,15 @@ function dismiss() {
   if (snoozes[r.a.id]) { delete snoozes[r.a.id]; saveSnoozes(); }
   r.dismissed = true;
   if (!(r.a.days || []).length) { const a = find('alarms', r.a.id); if (a) { a.enabled = false; commit(); } }
+  if (r.wake) scheduleCheck(r);
   const text = alarmMessage(r.a);
-  if (text) {
+  if (r.wake && text) {
+    // Arranque del día: resumen y "¿qué vas a hacer primero?"
+    const done = () => { stopSpeaking(); if (ringing === r) closeRinging(true); };
+    askFirstTask(r.el, text, { alive: () => ringing === r, onDone: done });
+    clearTimeout(r.auto);
+    r.auto = setTimeout(done, 3 * 60000);
+  } else if (text) {
     r.el.querySelector('[data-asum]').textContent = text;
     r.el.querySelector('.alarm-btns').innerHTML = `<button class="btn lg" data-aclose>${icon('check', 18)} Listo</button>`;
     r.el.querySelector('[data-aclose]').onclick = () => { stopSpeaking(); closeRinging(true); };
@@ -227,22 +262,54 @@ function dismiss() {
 function snooze() {
   if (!ringing) return;
   const r = ringing;
-  const min = Number(r.a.snooze) || 10;
+  const min = r.snz || Number(r.a.snooze) || 10;
+  if (r.wake) { dayInfo[r.a.id] = { ...(dayInfo[r.a.id]?.d === todayKey() ? dayInfo[r.a.id] : {}), d: todayKey(), n: r.used + 1 }; saveDay(); }
   if (AriesNative) AriesNative.snoozeAlarm({ id: r.a.id, min }).catch(() => {});
   else { snoozes[r.a.id] = Date.now() + min * 60000; saveSnoozes(); }
   closeRinging(true);
 }
 
+/** 7 minutos después de apagarla pregunta si sigues despierto (una vez por mañana) */
+function scheduleCheck(r) {
+  if (r.opts.test) return;
+  const mine = dayInfo[r.a.id]?.d === todayKey() ? dayInfo[r.a.id] : { d: todayKey(), n: 0 };
+  if (AriesNative) { AriesNative.scheduleCheck({ id: r.a.id, min: CHECK_MIN }).catch(() => {}); return; }
+  if (mine.checked) return;
+  dayInfo[r.a.id] = { ...mine, checked: true, check: Date.now() + CHECK_MIN * 60000 };
+  saveDay();
+}
+
+export function showCheck(a, opts = {}) {
+  if (!a || ringing || checking) return;
+  window.native?.showWindow?.();
+  const me = { a, close: () => {} };
+  checking = me;
+  me.close = startCheck(a, {
+    onAwake: () => {
+      if (checking !== me) return;
+      checking = null;
+      if (AriesNative) { AriesNative.checkOk({ id: a.id }).catch(() => {}); AriesNative.finish({ background: !!opts.launched }).catch(() => {}); }
+    },
+    // En la tableta el tiempo lo lleva Android (funciona aunque la app esté cerrada)
+    onTimeout: () => { if (checking !== me) return; if (AriesNative) return; checking = null; showRinging(a, { used: 99 }); },
+  });
+}
+
 // ---------- Arranque ----------
+let testId = '';
+/** Botón "Probar": suena tal cual, pero sin la pregunta de los 7 minutos */
+export function testRing(a) {
+  if (AriesNative) { testId = a.id; AriesNative.testAlarm({ id: a.id }).catch(() => {}); } else showRinging(a, { test: true, used: 0 });
+}
 let started = false;
 export function startAlarms() {
   if (started) return;
   started = true;
   retireOld();
   if (AriesNative) {
-    AriesNative.addListener('alarm', (d) => { const a = find('alarms', d.id) || { id: d.id, label: 'Alarma', time: '' }; showRinging(a, { launched: d.launched, locked: d.locked }); });
+    AriesNative.addListener('alarm', (d) => { const a = find('alarms', d.id) || { id: d.id, label: 'Alarma', time: '' }; const test = testId === d.id; testId = ''; if (d.check) showCheck(a, { launched: d.launched }); else showRinging(a, { launched: d.launched, locked: d.locked, used: d.used || 0, test }); });
     AriesNative.addListener('snoozes', () => snoozeListeners.forEach((fn) => fn()));
-    AriesNative.addListener('alarmStopped', (d) => { if (ringing?.a.id === d.id && !ringing.dismissed) closeRinging(true); });
+    AriesNative.addListener('alarmStopped', (d) => { if (ringing?.a.id === d.id && !ringing.dismissed) closeRinging(true); if (checking?.a.id === d.id) { checking.close(); checking = null; } });
     syncNative(true);
     onChange(() => syncNative());
     return;
@@ -254,9 +321,10 @@ export function startAlarms() {
     for (const a of state.alarms) {
       if (a.enabled === false || !ringsHere(a)) continue;
       const t = nextTime(a, last - 1);
-      if (t && t <= now && now - t < 5 * 60000) showRinging(a);
+      if (t && t <= now && now - t < 5 * 60000) { delete dayInfo[a.id]; saveDay(); showRinging(a, { used: 0 }); }
     }
     for (const [id, t] of Object.entries(snoozes)) if (t <= now) { delete snoozes[id]; saveSnoozes(); if (now - t < 5 * 60000) showRinging(find('alarms', id)); }
+    for (const [id, x] of Object.entries(dayInfo)) if (x.check && x.check <= now) { const t = x.check; delete x.check; saveDay(); if (now - t < 5 * 60000) showCheck(find('alarms', id)); }
     last = now;
     retireOld();
   }, 10000);

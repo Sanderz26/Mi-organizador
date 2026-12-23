@@ -1,14 +1,9 @@
 // Asistente de IA: proveedores (Groq, Gemini, Claude), contexto de la app y acciones
-import { state, activeSubjects, currentSemester, subjectName } from './store.js';
+import { state } from './store.js';
 import { httpRequest } from './platform.js';
-import { levelInfo, xpOf, streakFor, gymWeeks, dietStreak } from './xp.js';
-import { agendaFor } from './agenda.js';
-import { printerContext } from './printer.js';
-import { memoryContext } from './memory.js';
-import { todayKey, toKey, addDays, parseKey, sum, weekKey, fmtMin, DAYS, MONTHS, nowHM, norm } from './util.js';
 
 export const PROVIDERS = {
-  groq: { name: 'Groq', note: 'Gratis con límites diarios · muy rápido', keyUrl: 'https://console.groq.com/keys', model: 'openai/gpt-oss-120b', budget: 9000 },
+  groq: { name: 'Groq', note: 'Gratis con límites diarios · muy rápido', keyUrl: 'https://console.groq.com/keys', model: 'openai/gpt-oss-120b', budget: 8000 },
   gemini: { name: 'Google Gemini', note: 'Nivel gratuito con límites', keyUrl: 'https://aistudio.google.com/apikey', model: 'gemini-flash-latest', budget: 24000 },
   claude: { name: 'Claude (Anthropic)', note: 'De pago por uso · mejor calidad', keyUrl: 'https://console.anthropic.com/settings/keys', model: 'claude-haiku-5-5', budget: 24000 },
 };
@@ -58,6 +53,7 @@ function fail(status, text, provider) {
   else if (status === 429) e = new Error((provider === 'claude' ? 'Llegaste a un límite de uso o se acabó tu saldo en la Consola.' : 'Llegaste al límite del plan gratis por ahora. Espera un minuto o cambia de proveedor.') + detail);
   else e = new Error(`El proveedor respondió con un error (${status})` + detail);
   e.modelIssue = modelIssue;
+  e.tooBig = status === 413 || /too large|reduce your message|request too large/i.test(msg);
   return e;
 }
 
@@ -115,13 +111,37 @@ async function completeAny(opts) {
   }
 }
 
-async function completeWith({ system, messages, json = true, maxTokens = 1800, cfg }, model) {
+// Mensajes con fotos (base64 JPEG) en el formato de cada proveedor
+const openaiMsg = ({ images, ...m }) => (images?.length ? { ...m, content: [{ type: 'text', text: m.content }, ...images.map((d) => ({ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + d } }))] } : m);
+const claudeMsg = ({ images, ...m }) => (images?.length ? { ...m, content: [...images.map((d) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: d } })), { type: 'text', text: m.content }] } : m);
+
+/** Modelo que entiende fotos: en Groq es otro distinto al del chat */
+async function visionModel(cfg) {
+  if (cfg.provider !== 'groq') return modelOf(cfg);
+  const known = 'qwen/qwen3.8-27b';
+  let list = [];
+  try { list = await listModels('groq', cfg.keys.groq); } catch { return known; }
+  if (list.includes(known)) return known;
+  return list.find((m) => /vision|scout|maverick|muse-spark|qwen3\.[89]|qwen[4-9]/i.test(m)) || known;
+}
+/** Pregunta con fotos */
+export async function completeVision(opts) {
+  const cfg = aiConfig();
+  if (!cfg.keys[cfg.provider]) throw new Error('Configura el asistente en Ajustes → Asistente.');
+  const model = await visionModel(cfg);
+  let t;
+  try {
+    return await Promise.race([completeWith({ ...opts, cfg, vision: true }, model), new Promise((_, rej) => { t = setTimeout(() => rej(new Error('La IA se demoró demasiado con la foto. Inténtalo de nuevo.')), 60000); })]);
+  } catch (e) { if (e.modelIssue) throw new Error('Tu proveedor de IA no tiene disponible un modelo que entienda fotos con esta clave.'); throw e; } finally { clearTimeout(t); }
+}
+
+async function completeWith({ system, messages, json = true, maxTokens = 1800, cfg, effort = '', vision = false }, model) {
   const key = cfg.keys[cfg.provider];
   if (cfg.provider === 'groq') {
     // Los modelos que razonan gastan tokens pensando: se les da más margen y razonamiento corto
-    const reasoning = /gpt-oss|qwen3|deepseek-r1/i.test(model);
-    const body = { model, temperature: 0.3, max_tokens: reasoning ? maxTokens + 3000 : maxTokens, messages: [{ role: 'system', content: system }, ...messages] };
-    const extra = { ...(json ? { response_format: { type: 'json_object' } } : {}), ...(/gpt-oss/i.test(model) ? { reasoning_effort: 'low' } : {}) };
+    const reasoning = !vision && /gpt-oss|qwen3|deepseek-r1/i.test(model);
+    const body = { model, temperature: 0.3, max_tokens: reasoning ? maxTokens + (effort ? 2400 : 1500) : maxTokens, messages: [{ role: 'system', content: system }, ...messages.map(openaiMsg)] };
+    const extra = { ...(json ? { response_format: { type: 'json_object' } } : {}), ...(/gpt-oss/i.test(model) ? { reasoning_effort: effort || 'low' } : {}), ...(vision && /qwen/i.test(model) ? { reasoning_effort: 'none' } : {}) };
     const post = (b) => httpRequest({ method: 'POST', url: 'https://api.groq.com/openai/v1/chat/completions', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
     let r = await post({ ...body, ...extra });
     if (r.status === 400 && Object.keys(extra).length && !/model/i.test(r.text)) r = await post(body);
@@ -131,7 +151,7 @@ async function completeWith({ system, messages, json = true, maxTokens = 1800, c
   if (cfg.provider === 'gemini') {
     const body = {
       systemInstruction: { parts: [{ text: system }] },
-      contents: messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+      contents: messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }, ...(m.images || []).map((d) => ({ inlineData: { mimeType: 'image/jpeg', data: d } }))] })),
       generationConfig: { temperature: 0.3, maxOutputTokens: maxTokens * 2, ...(json ? { responseMimeType: 'application/json' } : {}) },
     };
     const r = await httpRequest({ method: 'POST', url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -142,7 +162,7 @@ async function completeWith({ system, messages, json = true, maxTokens = 1800, c
   const r = await httpRequest({
     method: 'POST', url: 'https://api.anthropic.com/v1/messages',
     headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json', 'anthropic-dangerous-direct-browser-access': 'true' },
-    body: JSON.stringify({ model, max_tokens: maxTokens, temperature: 0.3, system, messages }),
+    body: JSON.stringify({ model, max_tokens: maxTokens + 2000, system, messages: messages.map(claudeMsg) }),
   });
   if (r.status !== 200) throw fail(r.status, r.text, 'claude');
   return (JSON.parse(r.text).content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
@@ -174,81 +194,7 @@ export function parseJsonReply(text) {
   return { respuesta: t, acciones: [] };
 }
 
-// ---------- Contexto con los datos de la app ----------
-const fechaLarga = (k) => { const d = parseKey(k); return `${DAYS[d.getDay()].toLowerCase()} ${d.getDate()} de ${MONTHS[d.getMonth()]} de ${d.getFullYear()}`; };
-
-export function buildContext(question = '', budget = 9000) {
-  const today = todayKey();
-  const s = state.settings;
-  const L = [];
-  L.push(`Hoy es ${fechaLarga(today)}, son las ${nowHM()}. Usuario: ${s.name || 'sin nombre'}. Moneda: pesos colombianos (COP).`);
-  const mem = memoryContext(question, Math.min(2500, Math.round(budget * 0.22)));
-  if (mem) L.push(mem);
-  const sem = currentSemester();
-  const subs = activeSubjects();
-  L.push(`\n## Estudio (semestre ${sem?.name || ''})`);
-  for (const sub of subs) {
-    const info = levelInfo(xpOf('sub:' + sub.id));
-    const week = sum(state.studySessions.filter((x) => x.subjectId === sub.id && weekKey(parseKey(x.date)) === weekKey(new Date())), (x) => x.minutes);
-    const total = sum(state.studySessions.filter((x) => x.subjectId === sub.id), (x) => x.minutes);
-    const topics = state.topics.filter((t) => t.subjectId === sub.id).map((t) => `${t.name} [${t.status || 'pendiente'}]`).join('; ');
-    const sched = (sub.schedule || []).map((c) => `${DAYS[c.day]} ${c.start}-${c.end}`).join(', ');
-    L.push(`- ${sub.name}: nivel ${info.level}, ${fmtMin(week)} esta semana${sub.goalHours ? ` (meta ${sub.goalHours} h)` : ''}, ${fmtMin(total)} en total, racha ${streakFor('sub:' + sub.id).value} días. Clases: ${sched || 'sin horario'}. Temas: ${topics || 'ninguno'}.`);
-  }
-  if (!subs.length) L.push('- (sin materias registradas)');
-  const exams = state.events.filter((e) => e.type === 'examen' && e.date >= toKey(addDays(new Date(), -30))).sort((a, b) => a.date.localeCompare(b.date));
-  const topicExams = state.topics.filter((t) => t.examDate && t.examDate >= today);
-  if (exams.length || topicExams.length) {
-    L.push('\n## Exámenes');
-    for (const e of exams) L.push(`- ${e.date}${e.time ? ' ' + e.time : ''}: ${e.title} (${subjectName(e.subjectId)})${(e.topicIds || []).length ? ', temas: ' + e.topicIds.map((id) => state.topics.find((t) => t.id === id)?.name).filter(Boolean).join(', ') : ''}${e.grade !== undefined && e.grade !== null && e.grade !== '' ? `, nota ${e.grade}/${e.maxGrade || 5}` : ''}`);
-    for (const t of topicExams) L.push(`- ${t.examDate}: examen del tema ${t.name} (${subjectName(t.subjectId)})`);
-  }
-  const pend = state.tasks.filter((t) => !t.done).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999')).slice(0, 40);
-  L.push('\n## Tareas pendientes');
-  for (const t of pend) L.push(`- ${t.due ? `[${t.due}${t.dueTime ? ' ' + t.dueTime : ''}${t.due < today ? ' VENCIDA' : ''}] ` : '[sin fecha] '}${t.title}${t.subjectId ? ` (${subjectName(t.subjectId)})` : ''}${t.priority === 'alta' ? ' · prioridad alta' : ''}`);
-  if (!pend.length) L.push('- (ninguna)');
-  const doneWeek = state.tasks.filter((t) => t.done && t.doneAt && t.doneAt >= toKey(addDays(new Date(), -7))).length;
-  L.push(`Tareas completadas en los últimos 7 días: ${doneWeek}.`);
-  L.push('\n## Agenda de los próximos 14 días');
-  for (let i = 0; i < 14; i++) {
-    const k = toKey(addDays(new Date(), i));
-    const items = agendaFor(k).filter((x) => x.kind !== 'task');
-    if (items.length) L.push(`- ${fechaLarga(k)}: ${items.map((x) => `${x.time ? x.time + ' ' : ''}${x.title}`).join('; ')}`);
-  }
-  const meals = state.meals.filter((m) => m.date === today);
-  L.push('\n## Dieta');
-  L.push(`Meta: ${s.calorieGoal} kcal${s.dietMode === 'max' ? ' (máximo)' : ` (±${s.calorieMargin}%)`}${s.proteinGoal ? `, proteína ${s.proteinGoal} g` : ''}. Hoy: ${sum(meals, (m) => m.kcal)} kcal y ${sum(meals, (m) => m.protein)} g de proteína (${meals.map((m) => `${m.type}: ${m.desc} ${m.kcal} kcal`).join('; ') || 'nada registrado'}). Racha: ${dietStreak()} días.`);
-  const last7 = [...Array(7)].map((_, i) => toKey(addDays(new Date(), -i - 1)));
-  L.push(`Últimos 7 días: ${last7.map((k) => `${k.slice(5)} ${sum(state.meals.filter((m) => m.date === k), (m) => m.kcal)} kcal ${state.dietDays[k] === 'ok' ? '✓' : state.dietDays[k] === 'fail' ? '✗' : ''}`).join(', ')}.`);
-  const gw = gymWeeks();
-  const ws = state.weights.slice().sort((a, b) => a.date.localeCompare(b.date));
-  L.push('\n## Gimnasio y cuerpo');
-  L.push(`Meta ${gw.goal} entrenos por semana; esta semana ${gw.thisWeek}; racha ${gw.streak} semanas. Peso: ${ws.length ? ws.slice(-4).map((w) => `${w.date} ${w.kg} kg`).join(', ') : 'sin registros'}${s.targetWeight ? `; meta ${s.targetWeight} kg` : ''}. Objetivo: ${s.goal || 'mantener'}.`);
-  for (const g of state.gymSessions.slice().sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5)) L.push(`- ${g.date} ${g.muscle || ''}: ${(g.exercises || []).map((e) => `${e.name} ${e.sets}x${e.reps} ${e.weight} kg`).join(', ')}`);
-  const mk = today.slice(0, 7);
-  const sales = state.sales.filter((x) => x.date.startsWith(mk) && x.status !== 'cotizado');
-  if (state.alarms.length) {
-    const dn = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
-    L.push('\n## Alarmas');
-    L.push(state.alarms.map((a) => `- ${a.time} ${a.label || 'Alarma'} · ${(a.days || []).length ? a.days.map((d) => dn[d]).join(',') : 'una vez ' + (a.date || '')} · ${a.where || 'tablet'} · ${a.enabled === false ? 'apagada' : 'activa'}`).join('\n'));
-  }
-  L.push('\n## Negocio de impresión 3D (este mes)');
-  L.push(`Ventas: ${sum(sales, (x) => x.price)} COP en ${sales.length} pedidos. Gastos del mes: ${sum(state.expenses.filter((x) => x.date.startsWith(mk) && !x.investment), (x) => x.amount)} COP. Clientes registrados: ${state.clients.length}. Pedidos en producción: ${state.sales.filter((x) => x.status === 'produccion').map((x) => x.desc).join(', ') || 'ninguno'}. Entregados sin pagar: ${state.sales.filter((x) => x.status === 'entregado').map((x) => `${x.desc} ${x.price}`).join(', ') || 'ninguno'}.`);
-  const pc = printerContext();
-  if (pc) L.push(pc);
-  // Apuntes: títulos siempre; contenido solo de los que coinciden con la pregunta
-  const words = norm(question).split(/\W+/).filter((w) => w.length > 3);
-  const scored = state.notes.map((n) => ({ n, sc: words.filter((w) => norm(n.title + ' ' + n.body + ' ' + subjectName(n.subjectId)).includes(w)).length })).sort((a, b) => b.sc - a.sc);
-  L.push('\n## Apuntes');
-  L.push(state.notes.length ? state.notes.slice(-30).map((n) => `"${n.title}" (${n.subjectId ? subjectName(n.subjectId) : 'general'})`).join(', ') : '(ninguno)');
-  let text = L.join('\n');
-  for (const { n, sc } of scored.filter((x) => x.sc > 0).slice(0, 3)) {
-    const room = budget - text.length - 200;
-    if (room < 400) break;
-    text += `\n\nContenido del apunte "${n.title}":\n${String(n.body || '').slice(0, Math.min(room, 3500))}`;
-  }
-  return text.length > budget ? text.slice(0, budget) + '\n(…recortado)' : text;
-}
+export { buildContext, thinkLevel } from './context.js';
 
 export const SYSTEM = `Eres el asistente personal dentro de la app "Organizador" de un estudiante universitario en Colombia. Respondes siempre en español, breve y claro, usando sus datos reales (abajo). No inventes datos.
 MUY IMPORTANTE: tú NO puedes modificar la app directamente. Lo único que cambia la app son los objetos que pongas en "acciones"; el usuario los ve como tarjetas y los confirma con un botón. Por eso:
@@ -263,7 +209,7 @@ Responde SIEMPRE con un objeto JSON válido con esta forma exacta:
 Tipos de acción disponibles (omite los campos que no sepas):
 {"tipo":"tarea","titulo":"...","fecha":"AAAA-MM-DD","hora":"HH:MM","materia":"...","prioridad":"alta|media|baja","recordatorio_min":30}
 {"tipo":"completar_tarea","titulo":"título de una tarea pendiente existente"}
-{"tipo":"evento","subtipo":"evento|reunion|cumpleanos|fecha","titulo":"...","fecha":"AAAA-MM-DD","hora":"HH:MM","lugar":"...","recordatorio_min":60}
+{"tipo":"evento","subtipo":"evento|reunion|cumpleanos|fecha","titulo":"...","fecha":"AAAA-MM-DD","hora":"HH:MM","hora_fin":"HH:MM","lugar":"...","recordatorio_min":60}
 {"tipo":"examen","materia":"...","titulo":"Parcial 2","fecha":"AAAA-MM-DD","hora":"HH:MM","temas":["tema 1"]}
 {"tipo":"materia","nombre":"...","profesor":"...","creditos":3,"meta_horas":6,"horario":[{"dia":"lunes","inicio":"07:00","fin":"09:00","salon":"..."}]}
 {"tipo":"tema","materia":"...","nombre":"...","fecha_examen":"AAAA-MM-DD"}
@@ -278,6 +224,12 @@ Tipos de acción disponibles (omite los campos que no sepas):
 {"tipo":"alarma","hora":"HH:MM","titulo":"Levantarme","dias":["lunes","martes"],"fecha":"AAAA-MM-DD","dispositivo":"tablet|pc|ambos","mensaje":""}
 {"tipo":"quitar_alarma","hora":"HH:MM","titulo":"nombre de una alarma existente"}
 Alarmas: en "dias" pon los días en que se repite (vacío si es una sola vez; entonces usa "fecha"). "dispositivo" por defecto "tablet". El "titulo" decide qué dice la app al apagarla (levantarse → resumen del día, agua, comida, gimnasio, estudiar, dormir…), así que ponle un nombre claro. Usa "mensaje" solo si el usuario pide que diga algo específico.
+Cambiar o borrar algo que YA existe (nunca crees uno nuevo para corregir otro):
+{"tipo":"editar","que":"tarea|evento|examen|alarma|pedido|gasto|comida|nota|materia|tema|cliente","buscar":"nombre actual tal como aparece en los datos","fecha_actual":"AAAA-MM-DD si la sabes","cambios":{"fecha":"AAAA-MM-DD"}}
+{"tipo":"borrar","que":"tarea|evento|examen|alarma|pedido|gasto|comida|nota","buscar":"nombre actual","fecha_actual":"AAAA-MM-DD"}
+En "cambios" pon solo lo que cambia, con los mismos nombres de campo de cada tipo (titulo, fecha, hora, hora_fin, lugar, prioridad, materia, precio, estado, descripcion, valor, kcal, proteina, contenido…). Para alarmas también "activa": true|false y "volumen". Para sumar texto a una nota sin borrar lo que tiene usa "agregar". Si no sabes a cuál se refiere, pregunta.
+{"tipo":"plan_semana","dias":7,"horas_estudio_dia":2,"evitar_estudio":["domingo"],"evitar_gimnasio":["jueves"],"desde":"08:00","hasta":"21:00"}  (cuando pida planear u organizar su semana: la app busca los huecos libres y arma los bloques; tú solo pon las preferencias que conozcas por lo que dijo o por su memoria)
+{"tipo":"examen_oral","materia":"...","tema":"...","preguntas":5}  (cuando pida que le hagas un examen, quiz o preguntas de una materia)
 Acciones que se hacen de inmediato, sin confirmación:
 {"tipo":"abrir_app","app":"Spotify"}  (abre una app instalada por su nombre)
 {"tipo":"abrir","destino":"youtube|spotify|maps|ruta|whatsapp|llamar|web","consulta":"lo que hay que buscar o el lugar","texto":"mensaje para WhatsApp","telefono":""}  ("ruta" = llévame a…; WhatsApp solo deja el mensaje listo, el usuario lo envía)
