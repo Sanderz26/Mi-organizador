@@ -74,24 +74,6 @@ export function untilText(ms) {
 }
 
 /** Resumen del día para decirlo al apagar la alarma (sin IA, no gasta nada) */
-export function daySummary() {
-  const now = new Date();
-  const h = now.getHours();
-  const hi = h < 12 ? 'Buenos días' : h < 19 ? 'Buenas tardes' : 'Buenas noches';
-  const name = state.settings.name ? `, ${state.settings.name.split(' ')[0]}` : '';
-  const hora = now.toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' });
-  const items = agendaFor(todayKey()).filter((x) => x.kind !== 'holiday').sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
-  const hol = agendaFor(todayKey()).find((x) => x.kind === 'holiday');
-  const parts = [`${hi}${name}. Son las ${hora.replace(/\.$/, '')}.`];
-  if (hol) parts.push(`Hoy es festivo: ${hol.title}.`);
-  if (items.length) {
-    const fmt = (x) => `${x.short || x.title}${x.time ? ` a las ${x.time}` : ''}`;
-    parts.push(`Hoy tienes ${items.length === 1 ? 'esto' : `${items.length} cosas`}: ${items.slice(0, 6).map(fmt).join(', ')}${items.length > 6 ? ', y más' : ''}.`);
-  } else parts.push('Hoy no tienes nada en la agenda.');
-  const due = state.tasks.filter((t) => !t.done && t.due && t.due <= todayKey());
-  if (due.length) parts.push(`Tienes ${due.length} ${due.length === 1 ? 'tarea pendiente' : 'tareas pendientes'} para hoy${due.some((t) => t.due < todayKey()) ? ' o atrasadas' : ''}.`);
-  return parts.join(' ');
-}
 
 /** Lo que necesita Android para programar y hacer sonar una alarma */
 export const nativeAlarm = (a) => ({ id: a.id, wake: isWake(a), time: a.time, days: a.days || [], date: a.days?.length ? '' : a.date || '', label: a.label || '', enabled: a.enabled !== false, snooze: Number(a.snooze) || 10, volume: a.volume ?? 80, ramp: a.ramp !== false, vibrate: a.vibrate !== false, tone: a.tone || DEFAULT_TONE });

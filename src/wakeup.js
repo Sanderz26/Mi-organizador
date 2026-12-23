@@ -5,6 +5,7 @@ import { esc, norm, todayKey } from './util.js';
 import { sound } from './sound.js';
 import { listen, speak, stopSpeaking, canDictate } from './voice.js';
 import { pauseWake, resumeWake } from './wakeword.js';
+import { describeTask, lower } from './spoken.js';
 
 const TOTAL = 3;
 const IDLE = 25000; // sin tocar nada, vuelve a todo volumen
@@ -119,14 +120,23 @@ export function cleanFirst(t) {
   return s ? s[0].toUpperCase() + s.slice(1, 120) : '';
 }
 
-/** Guarda lo primero del día: si ya era una tarea pendiente la pone para hoy; si no, la crea */
-export function saveFirst(text) {
-  const title = cleanFirst(text);
-  if (!title) return '';
+// Solo se anota si lo pides: "anótalo", "ponlo en tareas", "agrégalo", "recuérdamelo"…
+const ORDER = /[,.;]?\s*(?:y\s+)?(?:por favor\s+)?\b(?:an[oó]ta(?:lo|la|me(?:lo|la)?)?|ap[uú]nta(?:lo|la|me(?:lo|la)?)|agr[eé]ga(?:lo|la|me(?:lo|la)?)?|gu[aá]rda(?:lo|la|me(?:lo|la)?)|recu[eé]rda(?:me(?:lo|la)?)|(?:p[oó]n(?:lo|la|me(?:lo|la)?)?|cr[eé]a(?:lo|la|me)?|m[eé]te(?:lo|la)?)(?=[^.]*\btareas?\b))(?![a-záéíóúñ])(?:\s+(?:eso|esto))?(?:\s+(?:en|a|como)\s+(?:mis\s+|las\s+|una\s+|la\s+)?tareas?)?(?:\s+por favor)?[:,]?\s*/i;
+export const asksToSave = (t) => ORDER.test(String(t || ''));
+export const withoutOrder = (t) => String(t || '').replace(ORDER, ' ').replace(/^\s*(?:que\s+)/i, '').replace(/\s+/g, ' ').trim();
+
+/** Tarea pendiente que ya habla de eso */
+export function sameTask(title) {
   const w = norm(title).split(/\W+/).filter((x) => x.length > 3);
-  const same = state.tasks.find((t) => !t.done && (norm(t.title) === norm(title) || (w.length > 1 && w.every((x) => norm(t.title).includes(x)))));
+  return state.tasks.find((t) => !t.done && (norm(t.title) === norm(title) || (w.length > 1 && w.every((x) => norm(t.title).includes(x)))));
+}
+/** Lo guarda como tarea de hoy (si ya existía, la pasa para hoy) */
+export function saveFirst(text) {
+  const title = cleanFirst(withoutOrder(text));
+  if (!title) return '';
+  const same = sameTask(title);
   if (same) { same.due = todayKey(); same.priority = 'alta'; }
-  else upsert('tasks', { title, due: todayKey(), dueTime: '', subjectId: '', category: 'personal', priority: 'alta', reminderMins: null, done: false, created: todayKey(), subtasks: [] });
+  else upsert('tasks', { title, due: todayKey(), dueTime: '', subjectId: '', category: 'general', priority: 'alta', reminderMins: null, done: false, created: todayKey(), subtasks: [] });
   commit();
   return same ? same.title : title;
 }
@@ -141,16 +151,29 @@ export function askFirstTask(el, text, { alive, onDone }) {
   const input = mid.querySelector('[data-fi]'), st = mid.querySelector('[data-fs]');
   let mic = null, over = false;
   const finish = () => { if (over) return; over = true; mic?.stop(); resumeWake(); onDone(); };
-  const save = (v) => {
+  const answer = (v) => {
     if (over) return;
-    const t = saveFirst(v);
-    if (!t) return;
+    const order = asksToSave(v), title = cleanFirst(withoutOrder(v));
+    if (!title) return;
     mic?.stop();
     sound('complete');
-    st.textContent = `Quedó como tu primera tarea: ${t}`;
     mid.querySelector('[data-ff]').style.display = 'none';
-    bar.innerHTML = '';
-    speak('Listo, empieza por eso. ¡Que tengas buen día!', () => setTimeout(finish, 1200)).catch(finish);
+    if (order) {
+      const t = saveFirst(v);
+      st.textContent = `Anotado en tus tareas de hoy: ${t}`;
+      bar.innerHTML = '';
+      speak(`Listo, anoté ${lower(t)} en tus tareas de hoy. ¡Que tengas buen día!`, () => setTimeout(finish, 1200)).catch(finish);
+      return;
+    }
+    const known = sameTask(title);
+    st.textContent = `Primero: ${title}`;
+    bar.innerHTML = known ? '' : `<button class="btn" data-fsave>${icon('plus', 17)} Anotar en tareas</button><button class="btn ghost" data-fend>Cerrar</button>`;
+    let bye = 0;
+    if (!known) {
+      bar.querySelector('[data-fend]').onclick = finish;
+      bar.querySelector('[data-fsave]').onclick = () => { clearTimeout(bye); saveFirst(title); st.textContent = `Anotado en tus tareas de hoy: ${title}`; bar.innerHTML = ''; stopSpeaking(); setTimeout(finish, 1200); };
+    }
+    speak(known ? `Buena idea, ya la tienes en tus tareas. ${describeTask(known)} ¡Que tengas buen día!` : `Perfecto, empieza por ${lower(title)}. ¡Que tengas buen día!`, () => { bye = setTimeout(finish, known ? 1200 : 5000); }).catch(finish);
   };
   const hear = async () => {
     if (mic) { mic.stop(); return; }
@@ -163,10 +186,10 @@ export function askFirstTask(el, text, { alive, onDone }) {
       const t = await mic.done;
       mic = null;
       if (over || !alive()) return;
-      if (t) { input.value = t; save(t); } else st.textContent = 'No te escuché. Toca el micrófono o escríbelo.';
+      if (t) { input.value = t; answer(t); } else st.textContent = 'No te escuché. Toca el micrófono o escríbelo.';
     } catch { mic = null; if (!over) st.textContent = 'No pude usar el micrófono. Escríbelo.'; }
   };
-  mid.querySelector('[data-ff]').onsubmit = (e) => { e.preventDefault(); if (input.value.trim()) save(input.value); };
+  mid.querySelector('[data-ff]').onsubmit = (e) => { e.preventDefault(); if (input.value.trim()) answer(input.value); };
   mid.querySelector('[data-fm]').onclick = hear;
   bar.querySelector('[data-fskip]').onclick = finish;
   (async () => {
