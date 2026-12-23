@@ -74,24 +74,6 @@ export function untilText(ms) {
 }
 
 /** Resumen del día para decirlo al apagar la alarma (sin IA, no gasta nada) */
-export function daySummary() {
-  const now = new Date();
-  const h = now.getHours();
-  const hi = h < 12 ? 'Buenos días' : h < 19 ? 'Buenas tardes' : 'Buenas noches';
-  const name = state.settings.name ? `, ${state.settings.name.split(' ')[0]}` : '';
-  const hora = now.toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' });
-  const items = agendaFor(todayKey()).filter((x) => x.kind !== 'holiday').sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
-  const hol = agendaFor(todayKey()).find((x) => x.kind === 'holiday');
-  const parts = [`${hi}${name}. Son las ${hora.replace(/\.$/, '')}.`];
-  if (hol) parts.push(`Hoy es festivo: ${hol.title}.`);
-  if (items.length) {
-    const fmt = (x) => `${x.short || x.title}${x.time ? ` a las ${x.time}` : ''}`;
-    parts.push(`Hoy tienes ${items.length === 1 ? 'esto' : `${items.length} cosas`}: ${items.slice(0, 6).map(fmt).join(', ')}${items.length > 6 ? ', y más' : ''}.`);
-  } else parts.push('Hoy no tienes nada en la agenda.');
-  const due = state.tasks.filter((t) => !t.done && t.due && t.due <= todayKey());
-  if (due.length) parts.push(`Tienes ${due.length} ${due.length === 1 ? 'tarea pendiente' : 'tareas pendientes'} para hoy${due.some((t) => t.due < todayKey()) ? ' o atrasadas' : ''}.`);
-  return parts.join(' ');
-}
 
 /** Lo que necesita Android para programar y hacer sonar una alarma */
 export const nativeAlarm = (a) => ({ id: a.id, wake: isWake(a), time: a.time, days: a.days || [], date: a.days?.length ? '' : a.date || '', label: a.label || '', enabled: a.enabled !== false, snooze: Number(a.snooze) || 10, volume: a.volume ?? 80, ramp: a.ramp !== false, vibrate: a.vibrate !== false, tone: a.tone || DEFAULT_TONE });
@@ -248,7 +230,7 @@ function dismiss() {
   if (r.wake && text) {
     // Arranque del día: resumen y "¿qué vas a hacer primero?"
     const done = () => { stopSpeaking(); if (ringing === r) closeRinging(true); };
-    askFirstTask(r.el, text, { alive: () => ringing === r, onDone: done });
+    askFirstTask(r.el, text, { alive: () => ringing === r, onDone: done, check: { pending: pendingCheck, cancel: cancelCheck } });
     clearTimeout(r.auto);
     r.auto = setTimeout(done, 3 * 60000);
   } else if (text) {
@@ -271,12 +253,35 @@ function snooze() {
 
 /** 7 minutos después de apagarla pregunta si sigues despierto (una vez por mañana) */
 function scheduleCheck(r) {
-  if (r.opts.test) return;
+  if (r.opts.test || r.a.askAwake === false) return;
   const mine = dayInfo[r.a.id]?.d === todayKey() ? dayInfo[r.a.id] : { d: todayKey(), n: 0 };
-  if (AriesNative) { AriesNative.scheduleCheck({ id: r.a.id, min: CHECK_MIN }).catch(() => {}); return; }
+  if (AriesNative) {
+    if (r.used >= 99) return; // ya se preguntó y volvió a sonar
+    // Android lleva el tiempo; aquí solo se recuerda para mostrar el botón de cancelar
+    dayInfo[r.a.id] = { ...mine, checked: true, ncheck: Date.now() + CHECK_MIN * 60000 };
+    saveDay();
+    AriesNative.scheduleCheck({ id: r.a.id, min: CHECK_MIN }).catch(() => {});
+    return;
+  }
   if (mine.checked) return;
   dayInfo[r.a.id] = { ...mine, checked: true, check: Date.now() + CHECK_MIN * 60000 };
   saveDay();
+}
+
+/** Pregunta "¿sigues despierto?" que falta por hacer hoy: { id, t } o null */
+export function pendingCheck() {
+  for (const [id, x] of Object.entries(dayInfo)) { const t = x.check || x.ncheck; if (t && t > Date.now()) return { id, t }; }
+  return null;
+}
+/** La cancela por hoy. Devuelve true si había una pendiente. */
+export function cancelCheck() {
+  const c = pendingCheck();
+  if (!c) return false;
+  delete dayInfo[c.id].check;
+  delete dayInfo[c.id].ncheck;
+  saveDay();
+  if (AriesNative) AriesNative.cancelCheck({ id: c.id }).catch(() => {});
+  return true;
 }
 
 export function showCheck(a, opts = {}) {

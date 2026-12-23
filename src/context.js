@@ -71,7 +71,7 @@ function secExamenes(named) {
 function secTareas(max) {
   const today = todayKey();
   const all = state.tasks.filter((t) => !t.done).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
-  const L = all.slice(0, max).map((t) => `- ${t.due ? `[${t.due}${t.dueTime ? ' ' + t.dueTime : ''}${t.due < today ? ' VENCIDA' : ''}] ` : '[sin fecha] '}${t.title}${t.subjectId ? ` (${subjectName(t.subjectId)})` : ''}${t.priority === 'alta' ? ' · prioridad alta' : ''}`);
+  const L = all.slice(0, max).map((t) => `- ${t.due ? `[${t.due}${t.dueTime ? ' ' + t.dueTime : ''}${t.due < today ? ' VENCIDA' : ''}] ` : '[sin fecha] '}${t.title}${t.subjectId ? ` (${subjectName(t.subjectId)})` : ''}${t.priority === 'alta' ? ' · prioridad alta' : ''}${(t.subtasks || []).some((s) => !s.done) ? ' · falta: ' + t.subtasks.filter((s) => !s.done).map((s) => s.text).join(', ').slice(0, 120) : ''}${(t.notes || '').trim() ? ' · nota: ' + t.notes.trim().replace(/\s+/g, ' ').slice(0, 100) : ''}`);
   if (all.length > max) L.push(`- (y ${all.length - max} más)`);
   const doneWeek = state.tasks.filter((t) => t.done && t.doneAt && t.doneAt >= toKey(addDays(new Date(), -7))).length;
   return `## Tareas pendientes\n${L.join('\n') || '- (ninguna)'}\nCompletadas en los últimos 7 días: ${doneWeek}.`;

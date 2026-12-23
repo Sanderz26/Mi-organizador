@@ -285,14 +285,16 @@ function quickAnswer(text) {
   return null;
 }
 
-const listJoin = (xs) => (xs.length <= 1 ? xs.join('') : xs.slice(0, -1).join(', ') + ' y ' + xs.at(-1));
+import { pendingCheck, cancelCheck } from '../alarms.js';
+import { isLeaving } from '../wakeup.js';
+import { listJoin, readProposals, dropFiller, speakable } from '../spoken.js';
 
 /** Ejecuta propuestas; devuelve la frase de resumen */
 function runProposals(list, { force = false } = {}) {
   const done = [], failed = [], risky = [];
   for (const a of list) {
     if (DANGER.has(a.tipo) && !force) { risky.push(a); continue; }
-    try { runAction(a); a._done = true; done.push(a.tipo === 'editar' ? `cambié ${a._title} (${a._diff})` : actionLabel(a)?.t || a.tipo); }
+    try { runAction(a); a._done = true; done.push(a.tipo === 'editar' ? `cambié ${a._title}: ${speakable(a._diff)}` : actionLabel(a)?.t || a.tipo); }
     catch (err) { failed.push(`${actionLabel(a)?.t || a.tipo}${err?.message ? ' (' + err.message + ')' : ''}`); }
   }
   if (done.length) { sound('complete'); commit(); }
@@ -323,6 +325,8 @@ async function send(el, text, { byVoice = false } = {}) {
   saveChat();
   faceEvent('heard', { text: text.trim() });
   // Atajo: "confirmo" / "no" sobre la propuesta pendiente, sin preguntarle a la IA
+  // "Ya me voy": cancela la pregunta "¿sigues despierto?" que esté pendiente
+  if (pendingCheck() && isLeaving(text) && cancelCheck() && text.trim().split(/\s+/).length <= 9) { localReply(el, 'Listo, que te vaya bien. Hoy ya no te pregunto si sigues despierto.', spokenNow); return; }
   const quick = pend ? quickAnswer(text) : null;
   if (quick === 'yes') { localReply(el, runProposals(pend.open), spokenNow); return; }
   if (quick === 'no') { for (const a of pend.open) a._dropped = true; localReply(el, pend.open.length === 1 ? 'Listo, la descarté.' : 'Listo, las descarté.', spokenNow); return; }
@@ -380,7 +384,10 @@ async function send(el, text, { byVoice = false } = {}) {
       for (const a of no) a._dropped = true;
       if (yes.length) { const r = runProposals(yes); if (!/listo/i.test(String(reply.respuesta || ''))) extra = r; }
     }
-    const content = [String(reply.respuesta || '').trim(), extra].filter(Boolean).join(' ') || (actions.length ? 'Te propongo esto:' : 'No tengo una respuesta para eso.');
+    // Lo que está por confirmar se lee con todos sus datos (así no hay que abrir la app para verlo)
+    const open = actions.filter((a) => !INSTANT.has(a.tipo) && a.tipo !== 'recordar');
+    const read = open.length ? readProposals(open, actionLabel) : '';
+    const content = [open.length ? dropFiller(reply.respuesta) : String(reply.respuesta || '').trim(), extra, read].filter(Boolean).join(' ') || (actions.length ? 'Te propongo esto:' : 'No tengo una respuesta para eso.');
     const acts = actions.map((a) => ({ ...a, _id: Math.random().toString(36).slice(2), _done: false }));
     // "recordar" se guarda solo (se puede borrar en Ajustes); lo demás espera confirmación
     let remembered = 0;
@@ -391,7 +398,7 @@ async function send(el, text, { byVoice = false } = {}) {
     actions = acts.filter((a) => !a._done);
     if (spoken) {
       pauseWake();
-      const say = content + (actions.length && !/confirm/i.test(content) ? ` ¿Lo confirmas?` : '');
+      const say = content;
       faceEvent('speaking', { text: content, pending: actions.length });
       speak(say, () => { faceEvent('spoke', { pending: actions.length }); resumeWake(); });
     } else { sound('xp'); faceEvent('idle', { text: content }); resumeWake(); }
@@ -412,7 +419,7 @@ function expandActions(actions, reply) {
   for (const a of actions) {
     if (a.tipo === 'plan_semana') {
       const evs = planWeek(a);
-      if (evs.length) reply.respuesta = `Te armé ${evs.length === 1 ? 'un bloque' : `${evs.length} bloques`} en tus huecos libres: ${planSummary(evs)}. ¿Los confirmo?`;
+      if (evs.length) reply.respuesta = `Te armé ${evs.length === 1 ? 'un bloque' : `${evs.length} bloques`} en tus huecos libres: ${planSummary(evs)}.`;
       else reply.respuesta = 'Revisé tu semana y no encontré huecos libres o cosas por planear. Si quieres, dime entre qué horas puedes.';
       out.push(...evs);
     } else if (a.tipo === 'editar' || a.tipo === 'borrar') out.push(prepareEdit(a));

@@ -88,6 +88,14 @@ public class AlarmScheduler {
         try { o.put("n", 99); o.put("c", true); } catch (Exception ignored) {}
         setDay(c, id, o);
     }
+    /** "Hoy no me preguntes" o "voy a salir" */
+    static void cancelCheck(Context c, String id) {
+        JSONObject m = map(c, "checks");
+        m.remove(id);
+        prefs(c).edit().putString("checks", m.toString()).apply();
+        rescheduleAll(c); // quita la que ya estaba programada
+    }
+
     /** Programa la pregunta (una sola vez por mañana) */
     static void scheduleCheck(Context c, String id, int min) {
         JSONObject o = day(c, id);
