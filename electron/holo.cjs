@@ -5,16 +5,20 @@ let n = 0;
 // Solo pasa lo que dice el acuerdo, con tipos y tamaños revisados
 const str = (x, k) => String(x ?? '').slice(0, k), num = (x) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : null);
 const list = (x, k, l) => (Array.isArray(x) ? x : []).slice(0, k).map((y) => str(y, l));
+// Medidas: {ancho, fondo, alto} o [x, y, z]
+const dims = (m) => { const l = Array.isArray(m) ? m : m && typeof m === 'object' ? [m.ancho, m.fondo, m.alto] : []; return l.length === 3 && l.every((x) => num(x) !== null) ? l : null; };
 const piece = (d) => ({
   nombre: str(d?.nombre, 80), cantidad: Math.max(1, Math.round(num(d?.cantidad) || 1)), material: str(d?.material, 60),
-  medidas: Array.isArray(d?.medidas) && d.medidas.length === 3 && d.medidas.every((x) => num(x) !== null) ? d.medidas : null,
+  medidas: dims(d?.medidas), nota: str(d?.nota, 300), masa_conocida: num(d?.masa_conocida), sin_material: num(d?.sin_material),
   volumen: num(d?.volumen), area: num(d?.area), densidad: num(d?.densidad), masa: num(d?.masa), confiable: d?.confiable !== false,
   origen: Object.fromEntries(['material', 'densidad', 'masa', 'volumen'].map((k) => [k, str(d?.origen?.[k], 12)])),
 });
+// Una pieza llega como su ficha; el modelo o varias piezas, como totales con `piezas` adentro
+const data = (d) => (!Array.isArray(d.piezas) ? { modelo: null, piezas: d.nombre ? [piece(d)] : [] } : { modelo: piece(d), piezas: d.piezas.slice(0, 2000).filter((x) => x?.nombre).map(piece) });
 const shape = (r) => ({
   ok: r.ok === true, codigo: str(r.codigo, 40), dice: str(r.dice, 300),
-  estado: r.estado && typeof r.estado === 'object' ? { modelo: str(r.estado.modelo, 120), piezas: list(r.estado.piezas, 2000, 80), modelos: list(r.estado.modelos, 200, 120) } : undefined,
-  datos: r.datos && typeof r.datos === 'object' ? { modelo: r.datos.modelo && typeof r.datos.modelo === 'object' ? piece(r.datos.modelo) : null, piezas: (Array.isArray(r.datos.piezas) ? r.datos.piezas : []).slice(0, 2000).filter((d) => d?.nombre).map(piece) } : undefined,
+  estado: r.estado && typeof r.estado === 'object' ? { resaltada: str(r.estado.resaltada, 80), modelo: str(r.estado.modelo, 120), piezas: list(r.estado.piezas, 2000, 80), modelos: list(r.estado.modelos, 200, 120) } : undefined,
+  datos: r.datos && typeof r.datos === 'object' ? data(r.datos) : undefined,
 });
 function ask(m, ms) {
   return new Promise((resolve) => {

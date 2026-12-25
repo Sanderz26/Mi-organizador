@@ -28,12 +28,13 @@ export async function runHolo({ orden, pieza = '', nombre = '', valor = '' }) {
 }
 /** Datos de una pieza, o de todas si no se dice cuál: { modelo, piezas: [...] } */
 export async function holoData(pieza = '') {
-  const r = await send({ orden: 'datos', pieza });
+  let r = await send({ orden: 'datos', pieza });
+  if (r.codigo === 'calculando') { await new Promise((k) => setTimeout(k, 1500)); r = await send({ orden: 'datos', pieza }); }
   if (r.ok && r.datos) return r.datos;
   throw r.ok || r.codigo === 'desconocida' ? new Error('Tu versión de la Pantalla Holográfica todavía no me da los datos de las piezas. Hay que actualizarla.') : fail(r);
 }
 function fail(r) {
-  return new Error(r.dice || { cerrada: 'La Pantalla Holográfica no está abierta, o es una versión que todavía no se conecta conmigo.', tarde: 'La Pantalla Holográfica no me respondió.', permiso: 'No pude conectarme. Abre la Pantalla Holográfica sin "Ejecutar como administrador".', desconocida: 'Esa versión de la Pantalla Holográfica todavía no sabe hacer eso.' }[r.codigo] || 'La Pantalla Holográfica no pudo hacerlo.');
+  return Object.assign(new Error(r.dice || { cerrada: 'La Pantalla Holográfica no está abierta, o es una versión que todavía no se conecta conmigo.', tarde: 'La Pantalla Holográfica no me respondió.', permiso: 'No pude conectarme. Abre la Pantalla Holográfica sin "Ejecutar como administrador".', desconocida: 'Esa versión de la Pantalla Holográfica todavía no sabe hacer eso.' }[r.codigo] || 'La Pantalla Holográfica no pudo hacerlo.'), { codigo: r.codigo });
 }
 
 /** Órdenes cortas que se entienden sin la IA, para que respondan al instante. null si no es una. */

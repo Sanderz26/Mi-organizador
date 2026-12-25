@@ -337,7 +337,9 @@ async function send(el, text, { byVoice = false } = {}) {
   if (!quick && holoSupported()) {
     busy = true;
     let say = null;
+    const slow = setTimeout(() => { draw(el); faceEvent('thinking'); }, 300);
     try { say = await holoTalk(text); } catch (e) { say = e.message; }
+    clearTimeout(slow);
     busy = false;
     if (say) { localReply(el, say, spokenNow, holoAsking() ? 1 : 0); return; }
   }

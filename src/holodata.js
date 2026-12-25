@@ -5,6 +5,7 @@ import { holoSupported, holoState, holoData, runHolo, quickHolo, hasModel } from
 
 let focus = null; // { modelo, pieza, at }
 let asking = null; // { cands, run, at }: "¿cuál de las dos?"
+let lit = ''; // lo último que el holograma dijo tener resaltado
 const setFocus = (modelo, pieza) => { focus = { modelo, pieza, at: Date.now() }; };
 export const holoFocus = (st) => (focus && Date.now() - focus.at < 15 * 60e3 && (!st || focus.modelo === (st.modelo || '')) && (!st || (st.piezas || []).includes(focus.pieza)) ? focus.pieza : '');
 /** ¿Quedó una pregunta abierta ("¿cuál de las dos?")? */
@@ -48,19 +49,22 @@ const sayVol = (c) => (c < 0.1 ? u(c * 1000, 'milímetro cúbico', 'milímetros 
 const sayArea = (c) => u(c, 'centímetro cuadrado', 'centímetros cuadrados');
 const saySize = (m) => `${m.map(n3).join(' por ')} milímetros`;
 const has = (v) => typeof v === 'number' && Number.isFinite(v);
-const from = (d, k) => ({ solidworks: ', según SolidWorks', calculado: ', calculado con la geometría', asignado: ', con el material que tú le pusiste' }[d.origen?.[k]] || '');
-const warn = (d) => (d.confiable === false ? ' Ojo: su malla está abierta, así que el volumen y el peso son aproximados.' : '');
+const from = (d, k) => (k === 'masa' && d.origen?.masa !== 'solidworks' && d.origen?.material === 'asignado' ? ', con el material que tú le pusiste' : k === 'masa' && d.origen?.masa === 'calculado' ? ', calculado' : k !== 'volumen' && d.origen?.[k] === 'calculado' ? '' : { solidworks: ', según SolidWorks', calculado: ', calculado con la geometría', asignado: ', con el material que tú le pusiste' }[d.origen?.[k]] || '');
+const warn = (d) => {
+  const note = String(d.nota || '').split(/(?<=\.)\s+/).filter((x) => x && !/malla/i.test(x)).join(' ');
+  return (d.confiable === false && d.origen?.volumen !== 'solidworks' ? ` Ojo: ${d.whole ? 'algunas piezas tienen la malla abierta' : 'su malla está abierta'}, así que ${d.origen?.masa === 'solidworks' ? 'el volumen no es confiable' : 'el volumen y el peso no son confiables'}.` : '') + (note ? ' ' + note : '');
+};
 const noMat = (n) => `No sé de qué material es ${n}: el archivo no lo trae. Dime, por ejemplo, "es de acero 1045" y te calculo el peso.`;
 
 function tell(d, prop) {
   const n = d.nombre;
   switch (prop) {
     case 'material': return d.material ? `${n}: ${d.material}${d.origen?.material === 'asignado' ? ', como tú me dijiste' : from(d, 'material')}.` : noMat(n);
-    case 'masa': return has(d.masa) ? `${n} pesa ${sayMass(d.masa)}${d.cantidad > 1 ? ` cada una, ${sayMass(d.masa * d.cantidad)} entre las ${d.cantidad}` : ''}${from(d, 'masa')}.${warn(d)}` : d.material ? `No tengo el peso de ${n}.` : noMat(n);
+    case 'masa': return has(d.masa) ? `${n} pesa ${sayMass(d.masa)}${d.cantidad > 1 ? ` cada una, ${sayMass(d.masa * d.cantidad)} entre las ${d.cantidad}` : ''}${from(d, 'masa')}.${d.origen?.masa === 'solidworks' ? '' : warn(d)}` : d.material ? `No tengo el peso de ${n}.` : noMat(n);
     case 'densidad': return has(d.densidad) ? `La densidad de ${n} es ${u(d.densidad, 'gramo', 'gramos')} por centímetro cúbico${d.material ? `, de ${d.material}` : ''}.` : d.material ? `No tengo la densidad de ${n}.` : noMat(n);
     case 'volumen': return has(d.volumen) ? `${n} tiene ${sayVol(d.volumen)}${from(d, 'volumen')}.${warn(d)}` : `No pude calcular el volumen de ${n}.`;
     case 'area': return has(d.area) ? `${n} tiene ${sayArea(d.area)} de superficie.` : `No tengo el área de ${n}.`;
-    case 'medidas': return d.medidas ? `${n} mide ${saySize(d.medidas)}.` : `No tengo las medidas de ${n}.`;
+    case 'medidas': return d.medidas ? `${n} mide ${saySize(d.medidas)}.${/unidades/.test(d.nota || '') ? warn({ nota: d.nota }) : ''}` : `No tengo las medidas de ${n}.`;
     case 'cantidad': return `Hay ${d.cantidad} de ${n}.`;
     default: {
       const p = [];
@@ -77,23 +81,25 @@ function tell(d, prop) {
 }
 const totalOf = (l, k) => l.reduce((a, d) => a + (has(d[k]) ? d[k] * d.cantidad : 0), 0);
 function tellModel(r, prop, st) {
+  // Archivo de una sola pieza: se responde por ella
+  if (!r.modelo && r.piezas.length === 1) return tell(r.piezas[0], prop);
   const l = r.piezas, m = r.modelo || {}, name = st.modelo || 'El modelo';
   const without = l.filter((d) => !has(d.masa));
   if (prop === 'material') {
     const by = {};
-    for (const d of l) if (d.material) (by[d.material] ||= []).push(d.nombre);
+    for (const d of l) if (d.material) (by[norm(d.material)] ||= Object.assign([], { label: d.material })).push(d.nombre);
     const e = Object.entries(by).sort((a, b) => b[1].length - a[1].length), left = l.filter((d) => !d.material).length;
     if (!e.length) return 'Ninguna pieza trae el material. Dime, por ejemplo, "la biela es de acero 1045".';
-    return `${listJoin(e.slice(0, 5).map(([k, v]) => `${k} en ${v.length === 1 ? v[0] : `${v.length} piezas`}`))}.${e.length > 5 ? ` Y ${e.length - 5} materiales más.` : ''}${left ? ` ${left === 1 ? 'Falta 1 pieza' : `Faltan ${left} piezas`} sin material.` : ''}`;
+    return `${listJoin(e.slice(0, 5).map(([, v]) => `${v.label} en ${v.length === 1 ? v[0] : `${v.length} piezas`}`))}.${e.length > 5 ? ` Y ${e.length === 6 ? 'un material' : `${e.length - 5} materiales`} más.` : ''}${left ? ` ${left === 1 ? 'Falta 1 pieza' : `Faltan ${left} piezas`} sin material.` : ''}`;
   }
   if (prop === 'medidas') return m.medidas ? `${name} mide ${saySize(m.medidas)}.` : 'No tengo las medidas del modelo completo.';
-  if (prop === 'cantidad') return `${name} tiene ${l.reduce((a, d) => a + d.cantidad, 0)} piezas, ${l.length} distintas.`;
+  if (prop === 'cantidad') return `${name} tiene ${Math.max(m.cantidad || 0, l.reduce((a, d) => a + d.cantidad, 0))} piezas, ${l.length >= 300 ? 'más de 300' : l.length} distintas.`;
   if (prop === 'densidad') return 'Cada pieza tiene su densidad. Dime de cuál la quieres.';
   if (prop === 'volumen') { const v = has(m.volumen) ? m.volumen : totalOf(l, 'volumen'); return v ? `${name} tiene ${sayVol(v)} de material en total.` : 'No pude calcular el volumen.'; }
   if (prop === 'area') { const v = has(m.area) ? m.area : totalOf(l, 'area'); return v ? `${name} tiene ${sayArea(v)} de superficie en total.` : 'No tengo el área del modelo.'; }
   if (l.length && without.length === l.length) return 'No puedo calcular el peso: ninguna pieza trae el material. Dime, por ejemplo, "la biela es de acero 1045".';
-  const w = without.length ? totalOf(l, 'masa') : has(m.masa) ? m.masa : totalOf(l, 'masa');
-  const mass = without.length ? `Las piezas con material suman ${sayMass(w)}, pero ${without.length === 1 ? `falta ${without[0].nombre}` : `faltan ${without.length} piezas sin material`}, así que pesa más.` : `${name} pesa ${sayMass(w)} en total.`;
+  const w = has(m.masa) ? m.masa : has(m.masa_conocida) ? m.masa_conocida : totalOf(l, 'masa'), miss = m.sin_material || totalOf(without.map((d) => ({ ...d, x: 1 })), 'x');
+  const mass = without.length ? `Las piezas con material suman ${sayMass(w)}, pero ${without.length === 1 ? `falta ${without[0].nombre}` : `faltan ${miss} piezas sin material`}, así que pesa más.` : `${name} pesa ${sayMass(w)} en total.${m.origen?.masa === 'solidworks' ? '' : warn({ ...m, whole: true })}`;
   if (prop === 'masa') return mass;
   return `${tellModel(r, 'cantidad', st)} ${m.medidas ? `Mide ${saySize(m.medidas)}. ` : ''}${mass}`;
 }
@@ -139,7 +145,7 @@ const PROPS = [
 const FILL = /\b(?:y|dime|dame|cual|cuales|que|es|son|el|la|los|las|lo|de|del|tiene|tienen|hay|sobre|su|sus|esa|ese|esta|este|eso|esto|ella|pieza|piezas|cada|una|en|entonces|sabes|cuanto|ahora|aca|aqui|holograma|modelo abierto)\b/g;
 const WHOLE = /^(?:todo|toda|total|completo|modelo|motor|ensamblaje|conjunto|maquina|armado| )+$/;
 const MATERIAL = /\b(?:aceros?|inox\w*|hierro|fundicion|aluminio|alu|titanio|cobre|bronce|laton|zinc|magnesio|niquel|plomo|oro|plata|plastico|pla|petg|abs|asa|tpu|pvc|nylon|nailon|poliamida|policarbonato|acrilico|teflon|ptfe|pom|delrin|polietileno|polipropileno|resina|epoxi|goma|caucho|silicona|neopreno|madera|pino|roble|mdf|triplex|vidrio|ceramica|carbono|fibra|concreto|hormigon|inconel|zamak|carton|corcho)\b/;
-const clean = (x) => x.replace(/[.,;:!?¡¿"]/g, ' ').replace(/\s+/g, ' ').trim();
+const clean = (x) => x.replace(/[;:!?¡¿"]|[.,](?!\d)|(?<!\d)[.,]/g, ' ').replace(/\s+/g, ' ').trim();
 const tidy = (s) => s.replace(FILL, ' ').replace(/\s+/g, ' ').trim();
 
 /** Convierte la frase en algo que hacer con las piezas, o null si no habla de eso */
@@ -151,6 +157,7 @@ export function parseData(text) {
   if ((m = t.match(/^(resalta|senala|enfoca|muestra|oculta|esconde)(?:me)?l[oa](?: (?:en )?grande| otra vez| de nuevo)?$/))) return { kind: 'orden', orden: /^(ocu|esc)/.test(m[1]) ? 'ocultar' : 'senalar', focus: true };
   if ((m = t.match(/^(?:donde esta|muestra(?:me)?|ensena(?:me)?) (?:esa|la) pieza$/))) return { kind: 'orden', orden: 'senalar', focus: true };
   if ((m = t.match(/^(?:muestra(?:me)?|ensena(?:me)?|pon(?:me)?) (?:el |la |los |las )?(.+?) (?:en grande|de cerca|mas grande|sol[oa])$/)) || (m = t.match(/^(?:enfoca(?:te)?|selecciona|acercate|haz(?:le)? zoom)(?:me)? (?:en |a |al )?(?:el |la |los |las )?(.+)$/))) return { kind: 'orden', orden: 'senalar', pieza: m[1], many: /\b(los|las)\b/.test(t) };
+  if ((m = t.match(/^(?:quita(?:le)?|borra(?:le)?) (?:el )?material(?: (?:a|de|del|al) ?(?:el |la |los |las )?(.+))?$/))) return { kind: 'material', pieza: (m[1] || '').replace(/^(?:esa |esta )?pieza$/, ''), valor: 'ninguno', many: /\b(los|las)\b/.test(t) };
   // Asignar material: "la biela es de acero 1045", "ponle aluminio 6061"
   const mat = (v) => raw.split(' ').slice(-v.split(' ').length).join(' ');
   if (!/^(?:de )?(?:que|cual|cuant)/.test(t)) {
@@ -201,6 +208,14 @@ async function withPiece(st, said, many, run) {
   return run(c);
 }
 const oneOf = (r, name) => r.piezas.find((d) => d.nombre === name) || r.piezas.find((d) => norm(d.nombre) === norm(name));
+/** Pone el material. Si el holograma no conoce su densidad, la pregunta y espera el número */
+async function setMaterial(c, valor, model) {
+  let say = '';
+  if (c[0]) setFocus(model, c[0]);
+  try { for (const x of c.slice(0, 60)) say = await runHolo({ orden: 'material', pieza: x, valor }); }
+  catch (e) { if (e.codigo === 'falta-densidad') asking = { density: true, cands: c, at: Date.now(), run: (n) => setMaterial(c, `${valor} ${n} g/cm3`, model) }; throw e; }
+  return c.length > 1 ? `Listo, ${c.length} piezas quedaron ${/^ninguno$/.test(valor) ? 'sin material asignado' : `de ${valor}`}.` : say;
+}
 
 async function runParsed(p, st) {
   const model = st.modelo || '';
@@ -210,18 +225,10 @@ async function runParsed(p, st) {
     return withPiece(st, p.pieza, p.many, (c) => order(p.orden, c, model, p.pieza));
   }
   if (p.kind === 'material') {
-    const set = async (c) => {
-      let say = '';
-      for (const x of c.slice(0, 60)) say = await runHolo({ orden: 'material', pieza: x, valor: p.valor });
-      setFocus(model, c[0]);
-      if (c.length > 1) return `Listo, ${c.length} piezas quedaron de ${p.valor}.`;
-      if (say !== 'Material asignado.') return say;
-      const d = oneOf(await holoData(c[0]), c[0]);
-      return `Listo, ${c[0]} es de ${p.valor}.${has(d?.masa) ? ` Pesa ${sayMass(d.masa)}.` : ''}`;
-    };
-    if (p.pieza) return withPiece(st, p.pieza, p.many, set);
+    const set = (c) => setMaterial(c, p.valor, model);
+    if (p.pieza) { const r = await withPiece(st, p.pieza, p.many, set); return r || ((st.piezas || []).length < 2 && tokens(model).some((x) => x.length > 2 && tokens(p.pieza).includes(x)) ? set(['']) : null); }
     const f = holoFocus(st);
-    return f ? set([f]) : null;
+    return f ? set([f]) : (st.piezas || []).length < 2 && model ? set(['']) : null;
   }
   if (p.kind === 'comparar') {
     const a = findPieces(st.piezas, p.a), b = findPieces(st.piezas, p.b);
@@ -275,10 +282,18 @@ async function order(orden, c, model, said) {
 export async function holoTalk(text) {
   if (!holoSupported()) return null;
   const open = holoAsking() ? asking : null, h = quickHolo(text), p = parseData(text);
+  if (open?.density) {
+    const n = text.match(/^\D*(\d+(?:[.,]\d+)?)\D*(?:\d\D*)?$/)?.[1];
+    asking = null;
+    if (n && !h) return open.run(n);
+    return holoTalk(text);
+  }
   if (!open && !h && !p) return null;
   if (h?.orden === 'iniciar') { asking = null; return runHolo(h); }
   const st = await holoState();
   if (!st) { asking = null; return null; }
+  // Si la resaltaste con la mano, también se entiende "¿y cuánto pesa?"
+  if ((st.resaltada || '') !== lit) { lit = st.resaltada || ''; if ((st.piezas || []).includes(lit)) setFocus(st.modelo || '', lit); }
   if (open && !h && !(p && (p.kind !== 'dato' || PROPS.some(([, re]) => re.test(norm(text)))))) {
     const c = pickAsked(text);
     asking = null;
