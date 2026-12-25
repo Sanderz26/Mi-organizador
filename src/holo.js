@@ -10,7 +10,7 @@ export const ORDERS = {
   desarmar: 'Desarmado.', armar: 'Armado.', corte: 'Corte activado.', quitar_corte: 'Quité el corte.', invertir_corte: 'Corte invertido.',
   girar: 'Girando.', detener_giro: 'Giro detenido.', acercar: 'Más cerca.', alejar: 'Más lejos.', centrar: 'Vista centrada.',
   ocultar: 'Oculta.', mostrar: 'Visible.', mostrar_todo: 'Todas las piezas visibles.', senalar: 'Ahí está.', estilo: 'Estilo cambiado.',
-  siguiente: 'Siguiente modelo.', anterior: 'Modelo anterior.', abrir: 'Abierto.', traer_solidworks: 'Trayendo lo que tienes en SolidWorks.',
+  siguiente: 'Siguiente modelo.', anterior: 'Modelo anterior.', abrir: 'Abierto.', quitar_resaltado: 'Quité el resaltado.', material: 'Material asignado.', traer_solidworks: 'Trayendo lo que tienes en SolidWorks.',
 };
 
 export async function runHolo({ orden, pieza = '', nombre = '', valor = '' }) {
@@ -24,7 +24,17 @@ export async function runHolo({ orden, pieza = '', nombre = '', valor = '' }) {
   if (!ORDERS[orden]) throw new Error('Esa orden del holograma no la conozco.');
   const r = await send({ orden, pieza, nombre, valor });
   if (r.ok) return r.dice || ORDERS[orden];
-  throw new Error(r.dice || { cerrada: 'La Pantalla Holográfica no está abierta, o es una versión que todavía no se conecta conmigo.', tarde: 'La Pantalla Holográfica no me respondió.', permiso: 'No pude conectarme. Abre la Pantalla Holográfica sin "Ejecutar como administrador".', desconocida: 'Esa versión de la Pantalla Holográfica todavía no sabe hacer eso.' }[r.codigo] || 'La Pantalla Holográfica no pudo hacerlo.');
+  throw fail(r);
+}
+/** Datos de una pieza, o de todas si no se dice cuál: { modelo, piezas: [...] } */
+export async function holoData(pieza = '') {
+  let r = await send({ orden: 'datos', pieza });
+  if (r.codigo === 'calculando') { await new Promise((k) => setTimeout(k, 1500)); r = await send({ orden: 'datos', pieza }); }
+  if (r.ok && r.datos) return r.datos;
+  throw r.ok || r.codigo === 'desconocida' ? new Error('Tu versión de la Pantalla Holográfica todavía no me da los datos de las piezas. Hay que actualizarla.') : fail(r);
+}
+function fail(r) {
+  return Object.assign(new Error(r.dice || { cerrada: 'La Pantalla Holográfica no está abierta, o es una versión que todavía no se conecta conmigo.', tarde: 'La Pantalla Holográfica no me respondió.', permiso: 'No pude conectarme. Abre la Pantalla Holográfica sin "Ejecutar como administrador".', desconocida: 'Esa versión de la Pantalla Holográfica todavía no sabe hacer eso.' }[r.codigo] || 'La Pantalla Holográfica no pudo hacerlo.'), { codigo: r.codigo });
 }
 
 /** Órdenes cortas que se entienden sin la IA, para que respondan al instante. null si no es una. */
@@ -52,12 +62,13 @@ export function quickHolo(text) {
   if (/^(siguiente|el siguiente|otro) modelo$/.test(t)) return { orden: 'siguiente' };
   if (/^(modelo anterior|el modelo anterior|anterior modelo)$/.test(t)) return { orden: 'anterior' };
   if (/^(trae|traeme|muestra|muestrame|carga) (lo|lo que tengo|lo que esta)( abierto)? (de|en) solid ?works$/.test(t)) return { orden: 'traer_solidworks' };
+  const many = /\b(los|las|todos|todas)\b/.test(t);
   let m = t.match(/^(oculta|esconde|quita)(?:me)? (?:la|el|las|los) (.+)$/);
-  if (m) return { orden: 'ocultar', pieza: m[2], needsPiece: true };
+  if (m) return { orden: 'ocultar', pieza: m[2], needsPiece: true, many };
   m = t.match(/^(senala|resalta|donde esta|cual es)(?:me)? (?:la|el|las|los) (.+)$/);
-  if (m) return { orden: 'senalar', pieza: m[2], needsPiece: true };
+  if (m) return { orden: 'senalar', pieza: m[2], needsPiece: true, many };
   m = t.match(/^(muestra|muestrame|aparece)(?:me)? (?:la|el|las|los) (.+)$/);
-  if (m) return { orden: 'mostrar', pieza: m[2], needsPiece: true };
+  if (m) return { orden: 'mostrar', pieza: m[2], needsPiece: true, many };
   m = t.match(/^(?:abre|abreme|carga|ponme|pon) (?:(?:la|el|las|los|mi) )?(?:modelo (?:de |del )?)?(.+?)(?: en el holograma)?$/);
   if (m) return { orden: 'abrir', nombre: m[1], needsModel: true };
   return null;
