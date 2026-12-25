@@ -298,6 +298,9 @@ function startMenuDirs() {
     path.join(process.env.ProgramData || 'C:\\ProgramData', 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
   ];
 }
+// Pantalla Holográfica
+require('./holo.cjs').register({ ipcMain, app, shell: require('electron').shell });
+
 ipcMain.handle('apps:list', async () => {
   const out = [];
   const walk = async (dir, depth) => {

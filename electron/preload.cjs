@@ -30,6 +30,8 @@ contextBridge.exposeInMainWorld('native', {
   searchDocs: (opts) => ipcRenderer.invoke('docs:search', opts),
   readDoc: (opts) => ipcRenderer.invoke('docs:read', opts),
   openDoc: (opts) => ipcRenderer.invoke('docs:open', opts),
+  holo: (m) => ipcRenderer.invoke('holo', m),
+  holoStart: () => ipcRenderer.invoke('holo:start'),
   windowFocused: () => ipcRenderer.invoke('window:focused'),
   bubbleShow: () => ipcRenderer.invoke('bubble:show'),
   bubbleHide: () => ipcRenderer.invoke('bubble:hide'),
