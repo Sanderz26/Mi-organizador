@@ -214,6 +214,6 @@ export function buildContext(question = '', budget = 9000, { recent = '' } = {})
 export function thinkLevel(q) {
   const t = norm(q);
   if (/piensa(lo|la)? (bien|mucho|a fondo|con calma)|analiza(lo|la)? (bien|a fondo)|con calma/.test(t)) return 'high';
-  if (/explica|por que|analiza|compara|estrategia|resuelve|resolver|demuestra|deriva|integral|ejercicio|plan |planea|planifica|organiza|prioriza|conviene|deberia|recomiend|aconsej|ayudame a|como puedo|como mejoro|atrasad|resum/.test(t) || q.length > 170) return 'medium';
+  if (/explica|por que|analiza|compara|estrategia|resuelve|resolver|demuestra|deriva|integral|ejercicio|plan |planea|planifica|organiza|prioriza|conviene|adecuad|que material|mejor material|deberia|recomiend|aconsej|ayudame a|como puedo|como mejoro|atrasad|resum/.test(t) || q.length > 170) return 'medium';
   return '';
 }

@@ -2,7 +2,6 @@
 // Si la IA tarda, falla o cambia un número, se usa el texto de la app.
 import { complete, aiReady } from './ai.js';
 import { norm } from './util.js';
-import { state } from './store.js';
 
 const STYLE = `Eres Aries, el asistente de voz de un estudiante de ingeniería en Colombia. La app ya hizo lo que pidió o ya buscó el dato. Tú solo se lo dices.
 - Habla como una persona cercana: una o dos frases cortas, naturales, en español. Contesta a la forma en que lo pidió y a lo que venían hablando.
@@ -29,7 +28,7 @@ export function faithful(out, facts, asked = '') {
 
 let restUntil = 0; // si se llegó al límite gratis, se descansa un rato
 const PLAIN = { 'Ahí está.': ['Ahí la tienes.', 'Mírala, ahí está.', 'Es esa.'], 'Desarmado.': ['Ya lo desarmé.', 'Ahí van las piezas sueltas.', 'Desarmado.'], 'Armado.': ['Ya quedó armado.', 'Lo volví a armar.'], 'Más cerca.': ['Ahí más cerca.', 'Lo acerqué.'], 'Más lejos.': ['Lo alejé un poco.', 'Ahí más lejos.'], 'Girando.': ['Ya está girando.', 'Ahí va dando la vuelta.'], 'Corte activado.': ['Ya lo ves por dentro.', 'Hecho el corte.'], 'Vista centrada.': ['Ya lo centré.', 'Otra vez en el centro.'], 'Quité el resaltado.': ['Ya le quité el resaltado.', 'Volvió a como estaba.'] };
-const vary = (s) => { const l = PLAIN[s]; return l ? l[Math.floor(Math.random() * l.length)] : s; };
+export const vary = (s) => { const l = PLAIN[s]; return l ? l[Math.floor(Math.random() * l.length)] : s; };
 
 /** Dice `facts` con las palabras de la IA. Siempre devuelve algo, en máximo `ms` */
 export async function natural(asked, facts, recent = [], ms = 3500) {
@@ -49,12 +48,3 @@ export async function natural(asked, facts, recent = [], ms = 3500) {
   } finally { clearTimeout(timer); }
 }
 
-/** ¿La frase usa una palabra que el usuario enseñó? ("cuando diga ábrelo me refiero a desarmar"). Entonces la interpreta la IA */
-export function usesOwnWords(text) {
-  const t = ` ${norm(text).replace(/[^a-z0-9ñ]+/g, ' ').trim()} `;
-  return state.memories.some((m) => {
-    const x = norm(m.text), k = (x.match(/(?:cuando|si) (?:yo |el usuario )?(?:te )?(?:dig[ao]|dice|pid[ao]|pide) (.+?)(?:,| se refiere| me refiero| quiere| quiero| es | significa|$)/) || [])[1];
-    const w = (k || '').replace(/[^a-z0-9ñ]+/g, ' ').trim();
-    return w.length > 2 && t.includes(` ${w} `);
-  });
-}
