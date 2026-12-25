@@ -151,7 +151,7 @@ const tidy = (s) => s.replace(FILL, ' ').replace(/\s+/g, ' ').trim();
 /** Convierte la frase en algo que hacer con las piezas, o null si no habla de eso */
 export function parseData(text) {
   const raw = clean(text), t = norm(raw).replace(/^(?:(?:aries|oye|hey|por favor|y|entonces|bueno|ok) )+/, '').replace(/ (?:por favor|porfa)$/, '').trim();
-  if (!t || t.split(' ').length > 16) return null;
+  if (!t || t.split(' ').length > 16 || /^(?:cuando|recuerda|si (?:te )?dig[ao]|no olvides|ten en cuenta)\b/.test(t)) return null;
   let m;
   if (/^(?:quita(?:le|me)?|borra|apaga|deja) (?:el |la |de )?(?:resaltado|resaltar(?:l[oa])?|seleccion|color(?: naranja)?)$|^(?:ya )?no (?:l[oa] )?resaltes(?: mas)?$|^deja(?:l[oa]|lo todo)? (?:todo )?(?:normal|como estaba)$|^vuelve a la (?:normalidad|vista normal)$/.test(t)) return { kind: 'orden', orden: 'quitar_resaltado' };
   if ((m = t.match(/^(resalta|senala|enfoca|muestra|oculta|esconde)(?:me)?l[oa](?: (?:en )?grande| otra vez| de nuevo)?$/))) return { kind: 'orden', orden: /^(ocu|esc)/.test(m[1]) ? 'ocultar' : 'senalar', focus: true };
@@ -278,15 +278,64 @@ async function order(orden, c, model, said) {
   return say;
 }
 
+// ---------- Varias órdenes en la misma frase ----------
+/** "desarma el motor y resalta la biela" → dos órdenes. null si alguna parte no es del holograma */
+function splitOrders(text, st) {
+  if (/\b(compara|juntos?|juntas?|suman?|entre|total)\b/.test(norm(text))) return null;
+  const parts = clean(text.replace(/[,;.](?!\d)/g, ' y ')).split(/\s+(?:y|e|luego|despu[eé]s|tambi[eé]n|adem[aá]s)(?=\s)/i).map((x) => x.replace(/^\s*(?:y|e|luego|despu[eé]s|tambi[eé]n|adem[aá]s|de eso)\s+/i, '').trim()).filter(Boolean);
+  if (parts.length < 2 || parts.length > 5) return null;
+  const out = [];
+  let verb = '', q = '', known = !!holoFocus(st);
+  for (let x of parts) {
+    // "oculta la biela y el pistón": la segunda hereda el verbo; "¿cuánto pesa la biela y el pistón?", la pregunta
+    if (/^(?:a |de |del )?(?:el|la|los|las) /i.test(x) && !parseMaterial(x)) { if (verb) x = `${verb} ${x}`; else if (q) x = `${q} ${x}`; else return null; }
+    const h = quickHolo(x), p = parseData(x);
+    if (!h && !p) return null;
+    const piece = p?.pieza || (!p && h?.needsPiece ? h.pieza : '');
+    if (piece && !p?.modelo && !findPieces(st.piezas, piece).length) return null;
+    if (h?.needsModel && !p && !hasModel(st, h.nombre)) return null;
+    if (p?.focus && !known) return null;
+    if (piece) known = true;
+    const w = x.match(/^(\S+)\s+(?:el|la|los|las) /i);
+    verb = w && (h?.needsPiece || p?.kind === 'orden') ? w[1] : '';
+    q = p?.kind === 'dato' && /^(.+?) (?:el|la|los|las) \S/i.test(x) && piece ? x.match(/^(.+?) (?:el|la|los|las) \S/i)[1] : '';
+    out.push(x);
+  }
+  return out;
+}
+const parseMaterial = (x) => parseData(x)?.kind === 'material';
+async function runAll(list) {
+  const say = [];
+  for (let i = 0; i < list.length; i++) {
+    let r;
+    try { r = await holoOne(list[i]); } catch (e) { r = e.message; }
+    if (r && r !== say.at(-1)) say.push(r);
+    // Si hay que preguntar "¿cuál?", lo que falta se hace después de la respuesta
+    if (holoAsking()) { asking.rest = list.slice(i + 1); break; }
+  }
+  return say.join(' ') || null;
+}
 /** Responde sin la IA lo que sea del holograma. null = que conteste la IA */
 export async function holoTalk(text) {
+  if (!holoSupported()) return null;
+  const rest = holoAsking() ? asking.rest || [] : [];
+  if (!holoAsking() && / y |,| luego | despu[eé]s /i.test(text)) {
+    const st = text.split(/\s+/).length < 40 ? await holoState() : null, list = st && splitOrders(text, st);
+    if (list) return runAll(list);
+  }
+  const say = await holoOne(text);
+  if (say && rest.length && !holoAsking()) { const more = await runAll(rest); return [say, more].filter(Boolean).join(' '); }
+  if (rest.length && holoAsking()) asking.rest = rest;
+  return say;
+}
+async function holoOne(text) {
   if (!holoSupported()) return null;
   const open = holoAsking() ? asking : null, h = quickHolo(text), p = parseData(text);
   if (open?.density) {
     const n = text.match(/^\D*(\d+(?:[.,]\d+)?)\D*(?:\d\D*)?$/)?.[1];
     asking = null;
     if (n && !h) return open.run(n);
-    return holoTalk(text);
+    return holoOne(text);
   }
   if (!open && !h && !p) return null;
   if (h?.orden === 'iniciar') { asking = null; return runHolo(h); }

@@ -135,12 +135,12 @@ export async function completeVision(opts) {
   } catch (e) { if (e.modelIssue) throw new Error('Tu proveedor de IA no tiene disponible un modelo que entienda fotos con esta clave.'); throw e; } finally { clearTimeout(t); }
 }
 
-async function completeWith({ system, messages, json = true, maxTokens = 1800, cfg, effort = '', vision = false }, model) {
+async function completeWith({ system, messages, json = true, maxTokens = 1800, temperature = 0.3, cfg, effort = '', vision = false }, model) {
   const key = cfg.keys[cfg.provider];
   if (cfg.provider === 'groq') {
     // Los modelos que razonan gastan tokens pensando: se les da más margen y razonamiento corto
     const reasoning = !vision && /gpt-oss|qwen3|deepseek-r1/i.test(model);
-    const body = { model, temperature: 0.3, max_tokens: reasoning ? maxTokens + (effort ? 2400 : 1500) : maxTokens, messages: [{ role: 'system', content: system }, ...messages.map(openaiMsg)] };
+    const body = { model, temperature, max_tokens: reasoning ? maxTokens + (effort ? 2400 : 1500) : maxTokens, messages: [{ role: 'system', content: system }, ...messages.map(openaiMsg)] };
     const extra = { ...(json ? { response_format: { type: 'json_object' } } : {}), ...(/gpt-oss/i.test(model) ? { reasoning_effort: effort || 'low' } : {}), ...(vision && /qwen/i.test(model) ? { reasoning_effort: 'none' } : {}) };
     const post = (b) => httpRequest({ method: 'POST', url: 'https://api.groq.com/openai/v1/chat/completions', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
     let r = await post({ ...body, ...extra });
@@ -152,7 +152,7 @@ async function completeWith({ system, messages, json = true, maxTokens = 1800, c
     const body = {
       systemInstruction: { parts: [{ text: system }] },
       contents: messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }, ...(m.images || []).map((d) => ({ inlineData: { mimeType: 'image/jpeg', data: d } }))] })),
-      generationConfig: { temperature: 0.3, maxOutputTokens: maxTokens * 2, ...(json ? { responseMimeType: 'application/json' } : {}) },
+      generationConfig: { temperature, maxOutputTokens: maxTokens * 2, ...(json ? { responseMimeType: 'application/json' } : {}) },
     };
     const r = await httpRequest({ method: 'POST', url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (r.status !== 200) throw fail(r.status, r.text, 'gemini');
@@ -196,7 +196,10 @@ export function parseJsonReply(text) {
 
 export { buildContext, thinkLevel } from './context.js';
 
-export const SYSTEM = `Eres el asistente personal dentro de la app "Organizador" de un estudiante universitario en Colombia. Respondes siempre en español, breve y claro, usando sus datos reales (abajo). No inventes datos.
+export const SYSTEM = `Eres el asistente personal dentro de la app "Organizador" de un estudiante universitario en Colombia. Te llamas Aries. Respondes siempre en español, usando sus datos reales (abajo). No inventes datos.
+Hablas como una persona de confianza: natural, corto, siguiendo lo que venían hablando y variando las palabras. Nada de fórmulas repetidas.
+Entiende la INTENCIÓN, no las palabras exactas: puede hablar informal, usar sinónimos o "eso", "esa", "lo mismo", y el dictado puede traer palabras mal escritas que suenan parecido. Escoge lo más probable según la conversación. Solo si hay dos opciones razonables, haz UNA pregunta corta que las nombre; nunca respondas solo "no entendí".
+Si pide varias cosas en la misma frase, pon TODAS las acciones en el orden en que las dijo.
 MUY IMPORTANTE: tú NO puedes modificar la app directamente. Lo único que cambia la app son los objetos que pongas en "acciones"; el usuario los ve como tarjetas y los confirma con un botón. Por eso:
 - Si el usuario pide crear, agregar, registrar, anotar o completar algo, SIEMPRE incluye la acción correspondiente en "acciones".
 - En "respuesta" nunca digas que ya lo hiciste ("creé", "agregué", "listo, quedó"). Tampoco digas "te dejo esto para que lo confirmes".
@@ -247,7 +250,7 @@ MATEMÁTICAS: nunca hagas cuentas de memoria, ni siquiera las fáciles. Si la re
 Cuando leas un correo o documento en voz alta, léelo de forma natural: quién lo envía, el asunto y lo importante; si es largo, resúmelo y ofrece leerlo completo.
 {"tipo":"recordar","texto":"dato breve y claro, ej. 'Los jueves no puede ir al gimnasio'"}
 {"tipo":"olvidar","texto":"el recuerdo que hay que borrar"}
-Memoria: usa "recordar" cuando el usuario diga "recuerda que", "no olvides", "ten en cuenta que" o te pida guardar algo sobre él para el futuro. Escríbelo corto y en tercera persona. "recordar" se guarda solo, sin confirmación: en "respuesta" di algo como "Listo, lo tendré en cuenta". Usa "olvidar" si pide olvidar algo. Usa siempre lo que está en "Lo que el usuario te pidió recordar" para personalizar tus respuestas y planes.
+Memoria: usa "recordar" cuando el usuario diga "recuerda que", "no olvides", "ten en cuenta que" o te pida guardar algo sobre él para el futuro. Escríbelo corto y en tercera persona. Si te enseña una palabra suya, guárdala así: Cuando diga ábrelo se refiere a desarmar el modelo. "recordar" se guarda solo, sin confirmación: en "respuesta" di algo como "Listo, lo tendré en cuenta". Usa "olvidar" si pide olvidar algo. Usa siempre lo que está en "Lo que el usuario te pidió recordar" para personalizar tus respuestas y planes.
 Si el usuario solo pregunta algo, "acciones" va vacío.`;
 
 /** ¿La respuesta afirma haber hecho algo sin traer acciones? */
