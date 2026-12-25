@@ -142,8 +142,8 @@ export function faceEvent(type, data = {}) {
     case 'thinking': setState('thinking'); break;
     case 'speaking': reply.innerHTML = esc(data.text || ''); setState('speaking'); break;
     case 'spoke':
-      // Sigue la conversación: escucha una vez más (para "confirmo", "sí", etc.)
-      if (followUps < 2 && (followUps < 1 || data.pending)) { followUps++; setState('listening'); clearTimeout(listenTimer); listenTimer = setTimeout(() => { if (root) request('listen'); }, 350); }
+      // Sigue la conversación: vuelve a escuchar después de cada respuesta, hasta que el usuario se quede callado
+      if (followUps < 8) { followUps++; setState('listening'); clearTimeout(listenTimer); listenTimer = setTimeout(() => { if (root) request('listen'); }, 350); }
       else setState('idle');
       break;
     case 'idle': if (data.text) reply.innerHTML = esc(data.text); setState('idle'); break;
@@ -160,7 +160,7 @@ function miniEvent(type, data) {
     case 'thinking': if (st !== 'thinking') { st = 'thinking'; bubble('thinking'); } break;
     case 'speaking': st = 'speaking'; clearTimeout(idleTimer); bubble('speaking', data.text || ''); break;
     case 'spoke':
-      if (followUps < 2 && (followUps < 1 || data.pending)) { followUps++; st = 'listening'; bubble('listening'); clearTimeout(listenTimer); listenTimer = setTimeout(() => { if (mini) request('listen'); }, 350); }
+      if (followUps < 8) { followUps++; st = 'listening'; bubble('listening'); clearTimeout(listenTimer); listenTimer = setTimeout(() => { if (mini) request('listen'); }, 350); }
       else setState('idle');
       break;
     case 'idle': st = 'idle'; bubble('idle', data.text || undefined); clearTimeout(idleTimer); idleTimer = setTimeout(closeFace, 20000); break;
