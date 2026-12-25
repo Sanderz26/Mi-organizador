@@ -11,9 +11,9 @@ Acuerdo entre las dos apps (versión 1). Las dos corren en el mismo PC con Windo
 
 | orden | qué hace |
 |---|---|
-| `estado` | responde `"estado":{"modelo":"A07 ENGINE","piezas":["Biela","Pistón"]}` (nombres sin repetir) |
+| `estado` | responde `"estado":{"modelo":"A07 ENGINE","piezas":["Biela","Pistón"],"modelos":["A07 ENGINE","Panel"]}` (nombres sin repetir; `modelos` es lo que se puede abrir) |
 | `desarmar` / `armar` | igual que los botones |
-| `corte` / `quitar_corte` / `invertir_corte` | corte transversal |
+| `corte` / `quitar_corte` / `invertir_corte` | corte transversal. `corte` acepta `valor`: `lado`, `arriba` o `frente`; sin valor lo activa o pasa a la siguiente dirección |
 | `girar` / `detener_giro` | giro automático |
 | `acercar` / `alejar` / `centrar` | zoom por pasos; `centrar` vuelve a la vista inicial |
 | `ocultar` / `mostrar` / `senalar` | la pieza cuyo nombre contenga `pieza` (sin tildes ni mayúsculas; acepta plural) |
@@ -22,6 +22,16 @@ Acuerdo entre las dos apps (versión 1). Las dos corren en el mismo PC con Windo
 | `siguiente` / `anterior` | cambia de modelo |
 | `abrir` | modelo de Mis archivos cuyo nombre contenga `nombre` |
 | `traer_solidworks` | igual que el botón "Traer lo abierto en SolidWorks" |
+
+## Códigos cuando algo falla
+
+Todos traen `dice`, y Aries lo lee en voz alta.
+
+`iniciando`, `ocupado`, `sin-modelo`, `sin-piezas`, `no-esta`, `no-aplica`, `sin-corte`, `uno-solo`, `no-abre`, `falta-pieza`, `falta-nombre`, `valor`, `sin-solidworks`, `solidworks`, `desconocida`, `error`.
+
+Los pone Aries cuando no hay respuesta: `cerrada`, `tarde`, `permiso`.
+
+## Lado del holograma
 
 `aries.cjs` es el servidor ya hecho: se copia en `app/aries.cjs` del holograma. Falta conectar cada orden con las funciones de su ventana.
 Al abrir, anota la ruta del programa en `%APPDATA%\Pantalla Holografica\aries.json`, para que "Aries, abre el holograma" funcione.

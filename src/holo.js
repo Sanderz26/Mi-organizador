@@ -3,7 +3,7 @@ import { norm } from './util.js';
 
 const send = (m) => (window.native?.holo ? window.native.holo(m).catch(() => ({ ok: false, codigo: 'cerrada' })) : Promise.resolve({ ok: false, codigo: 'cerrada' }));
 export const holoSupported = () => !!window.native?.holo;
-/** { modelo, piezas, ordenes } si la app está abierta; si no, null */
+/** { modelo, piezas, modelos } si la app está abierta; si no, null */
 export async function holoState() { if (!holoSupported()) return null; const r = await send({ orden: 'estado' }); return r.ok ? r.estado || {} : null; }
 
 export const ORDERS = {
@@ -34,6 +34,10 @@ export function quickHolo(text) {
   const obj = '(?: (?:el|la|lo|los|las|mi))?(?: (?:modelo|motor|holograma|ensamblaje|pieza|conjunto|todo))?(?: en el holograma)?';
   const is = (re) => new RegExp(`^(?:${re})${obj}$`).test(t);
   if (/^(abre|abreme|inicia|enciende|prende|muestrame) (el holograma|la pantalla holografica)$/.test(t)) return { orden: 'iniciar' };
+  // Corte con dirección: "córtalo de lado", "muéstrame el corte por arriba"
+  const c = t.match(/^(?:corta(?:lo|la)?(?: (?:el|la) (?:modelo|motor|pieza|ensamblaje))?|(?:haz(?:le)? |activa |pon |muestra(?:me)? )?(?:un |el )?corte) (?:de |por |desde |visto de |visto desde )?(?:el |la |un )?(lado|costado|lateral|arriba|encima|horizontal|frente|adelante|delante|frontal)$/);
+  if (c) return { orden: 'corte', valor: /lado|costado|lateral/.test(c[1]) ? 'lado' : /arriba|encima|horizontal/.test(c[1]) ? 'arriba' : 'frente' };
+  if (/^(cambia (el |la direccion del )?corte|otro corte|siguiente corte)$/.test(t)) return { orden: 'corte' };
   if (is('desarma(?:lo|la|me)?|desarmar|explota(?:lo|la)?|separa las piezas')) return { orden: 'desarmar' };
   if (is('arma(?:lo|la|me)?|armar|vuelve(?:lo|la)? a armar(?:lo|la)?')) return { orden: 'armar' };
   if (/^(quita|cierra|apaga|desactiva)(me)? (el )?corte$/.test(t)) return { orden: 'quitar_corte' };
@@ -54,9 +58,12 @@ export function quickHolo(text) {
   if (m) return { orden: 'senalar', pieza: m[2], needsPiece: true };
   m = t.match(/^(muestra|muestrame|aparece)(?:me)? (?:la|el|las|los) (.+)$/);
   if (m) return { orden: 'mostrar', pieza: m[2], needsPiece: true };
+  m = t.match(/^(?:abre|abreme|carga|ponme|pon) (?:(?:la|el|las|los|mi) )?(?:modelo (?:de |del )?)?(.+?)(?: en el holograma)?$/);
+  if (m) return { orden: 'abrir', nombre: m[1], needsModel: true };
   return null;
 }
 /** ¿Esa pieza existe en el modelo abierto? (para no confundir "muéstrame las tareas" con una pieza) */
+export const hasModel = (st, name) => hasPiece({ piezas: st?.modelos }, name);
 export function hasPiece(st, name) {
   const w = norm(name).split(/[^a-z0-9]+/).filter((x) => x.length > 2).map((x) => x.replace(/e?s$/, ''));
   return !!w.length && (st?.piezas || []).some((p) => { const n = norm(p); return w.every((x) => n.includes(x)); });

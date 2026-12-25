@@ -15,7 +15,7 @@ function ask(m, ms) {
       if (buf.length > 1e6) return end({ ok: false, codigo: 'error' });
       const i = buf.indexOf('\n');
       if (i < 0) return;
-      try { const r = JSON.parse(buf.slice(0, i)); end({ ok: r.ok === true, codigo: String(r.codigo || ''), dice: String(r.dice || '').slice(0, 300), estado: r.estado && typeof r.estado === 'object' ? { modelo: String(r.estado.modelo || '').slice(0, 120), piezas: (Array.isArray(r.estado.piezas) ? r.estado.piezas : []).slice(0, 300).map((x) => String(x).slice(0, 80)) } : undefined }); }
+      try { const r = JSON.parse(buf.slice(0, i)); end({ ok: r.ok === true, codigo: String(r.codigo || ''), dice: String(r.dice || '').slice(0, 300), estado: r.estado && typeof r.estado === 'object' ? { modelo: String(r.estado.modelo || '').slice(0, 120), piezas: (Array.isArray(r.estado.piezas) ? r.estado.piezas : []).slice(0, 300).map((x) => String(x).slice(0, 80)), modelos: (Array.isArray(r.estado.modelos) ? r.estado.modelos : []).slice(0, 200).map((x) => String(x).slice(0, 120)) } : undefined }); }
       catch { end({ ok: false, codigo: 'error' }); }
     });
     s.on('error', (e) => end({ ok: false, codigo: /EACCES|EPERM/.test(e.code) ? 'permiso' : 'cerrada' }));
