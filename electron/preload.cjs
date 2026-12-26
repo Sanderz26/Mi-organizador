@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('native', {
   readDoc: (opts) => ipcRenderer.invoke('docs:read', opts),
   openDoc: (opts) => ipcRenderer.invoke('docs:open', opts),
   holo: (m) => ipcRenderer.invoke('holo', m),
+  solidworksMaterials: () => ipcRenderer.invoke('solidworks:materials'),
   holoStart: () => ipcRenderer.invoke('holo:start'),
   windowFocused: () => ipcRenderer.invoke('window:focused'),
   bubbleShow: () => ipcRenderer.invoke('bubble:show'),

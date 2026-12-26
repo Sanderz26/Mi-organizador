@@ -12,7 +12,6 @@ SRC = {
  'etbw': ['Engineering ToolBox, tableros', 'https://engineeringtoolbox.com/timber-mechanical-properties-d_1789.html', 'dato citado', 'media'],
  'walker': ['Walker Rubber, propiedades de cauchos', 'https://www.walker-rubber.co.uk/knowledge-hub/rubber-material-properties-367', 'dato citado', 'media'],
  'spool': ['SpoolmanDB', 'https://github.com/Donkie/SpoolmanDB', 'MIT', 'media'],
- 'ml': ['MaterialLab (su hoja no dice de dónde salió cada dato)', 'https://github.com/PritamGayen/MaterialLab', 'MIT', 'baja'],
 }
 CONF = {k: v[3] for k, v in SRC.items()}
 R = []
@@ -126,7 +125,7 @@ PA + fibra de carbono|147|112.26|82.84|7.07|'''.split('\n'):
 for x in json.load(open(B + '/sp/materials.json')):
     add('Filamento ' + x['material'], 'impresión 3D', 'spool', d=x['density'], u=f"Boquilla {x['extruder_temp']} °C" + (f", cama {x['bed_temp']} °C" if x.get('bed_temp') else '') if x.get('extruder_temp') else '')
 # ---- Cauchos
-for n, a, b, u in [('Caucho natural (NR)', -50, 80, 'Muy elástico, resiste desgaste y desgarro. Malo con aceite, combustible y ozono. Soportes de motor, antivibratorios, llantas.'), ('SBR', -25, 100, 'Barato, resiste abrasión. Malo con aceite y ozono. Llantas, suelas, acoples.'), ('EPDM', -45, 125, 'Excelente a la intemperie, ozono, agua y vapor. Muy malo con aceite y combustible. Mangueras de radiador, sellos de agua, techos.'), ('Butilo (IIR)', -50, 100, 'Casi no deja pasar gases. Malo con aceites minerales. Neumáticos interiores, diafragmas.'), ('Neopreno (CR)', -35, 100, 'Buena intemperie, se autoextingue, aceite moderado. Mangueras, trajes de buceo, fundas de cable.'), ('Nitrilo (NBR)', -25, 100, 'Excelente con aceite y combustible. Malo con ozono e intemperie. O-rings, empaques, mangueras de gasolina.'), ('Silicona (VMQ)', -80, 300, 'Rango térmico enorme, apta para alimentos. Poca resistencia mecánica y mala con derivados del petróleo.'), ('Vitón (FKM)', -10, 205, 'Excelente con calor, aceite, combustible y ácidos. Malo en frío y con cetonas. Límite continuo 205 °C, picos de 300 °C.'), ('TPE', -40, 120, 'Se moldea y recicla como plástico; se derrite con calor. Empuñaduras, sellos, suelas.'), ('Corcho con nitrilo', -20, 120, 'Muy compresible, resiste aceite. Tapas de válvulas, juntas antivibración.')]:
+for n, a, b, u in [('Caucho natural (NR)', -50, 80, 'Muy elástico, resiste desgaste y desgarro. Malo con aceite, combustible y ozono. Soportes de motor, antivibratorios, llantas.'), ('SBR', -25, 100, 'Barato, resiste abrasión. Malo con aceite y ozono. Llantas, suelas, acoples.'), ('EPDM', -45, 125, 'Excelente a la intemperie, ozono, agua y vapor. Muy malo con aceite y combustible. Mangueras de radiador, sellos de agua, techos.'), ('Butilo (IIR)', -50, 100, 'Casi no deja pasar gases. Malo con aceites minerales. Neumáticos interiores, diafragmas.'), ('Neopreno (CR)', -35, 100, 'Buena intemperie, se autoextingue, aceite moderado. Mangueras, trajes de buceo, fundas de cable.'), ('Nitrilo (NBR)', -25, 100, 'Excelente con aceite y combustible. Malo con ozono e intemperie. O-rings, empaques, mangueras de gasolina.'), ('Silicona (VMQ)', -60, 230, 'Rango térmico enorme, apta para alimentos. Poca resistencia mecánica y mala con derivados del petróleo.'), ('Vitón (FKM)', -10, 205, 'Excelente con calor, aceite, combustible y ácidos. Malo en frío y con cetonas. Límite continuo 205 °C, picos de 300 °C.'), ('TPE', -40, 120, 'Se moldea y recicla como plástico; se derrite con calor. Empuñaduras, sellos, suelas.'), ('Corcho con nitrilo', -20, 120, 'Muy compresible, resiste aceite. Tapas de válvulas, juntas antivibración.')]:
     add(n, 'caucho', 'walker', u=u, T=b, Tm=a)
 # ---- MIT 3.11
 for l in '''Concreto|construcción|2.5|48|25|3||.75|frágil: tracción casi nula
@@ -156,30 +155,17 @@ Cermet Co/WC|cerámica|11.5|470|650|1200|2.5|13|'''.split('\n'):
 # ---- Engineering ToolBox (compuestos y otros que faltan)
 for n, c, d, e, s, a, b in [('Epoxi con 35 % fibra de vidrio', 'compuesto', 1.9, 25, 300, 80, 200), ('Poliéster con 35 % fibra de vidrio', 'compuesto', 2.0, 15.7, 130, 80, 125), ('Nylon con 35 % fibra de vidrio', 'compuesto', 1.6, 14.5, 200, 75, 110), ('Fibra de carbono con epoxi (61 %)', 'compuesto', 1.6, 142, 1730, 80, 215), ('Kevlar con epoxi (53 %)', 'compuesto', 1.35, 63.6, 1100, 80, 215), ('Fundición gris grado 20', 'metal', 7.15, 100, 140, 230, 300), ('Acero AISI 1045', 'metal', [7.7, 8.03], 205, 585, 500, 650), ('Aluminio 6061-T6', 'metal', 2.7, 69, 270, 150, 250), ('Óxido de magnesio (MgO)', 'cerámica', 3.6, 205, 60, 900, 1000), ('Nylon 6/6', 'plástico', 1.15, [2, 3.6], 82, 75, 100)]:
     add(n, c, 'etb', d=d, E=e, Su=s, T=[a, b])
-# ---- MaterialLab: por confirmar
-def first(s):
-    s = re.sub(r'(?<=\d),(?=\d{3})', '', str(s or '')); return [float(x) for x in re.findall(r'\d+(?:\.\d+)?', s)]
-def span(s):
-    s = re.sub(r'\([^)]*\)', '', str(s or '')); x = first(s); return rng(min(x), max(x)) if x else None
-def el(s): m = re.search(r'E\s*=\s*([\d.]+)', str(s or '')); return float(m[1]) if m else None
-for fn in ('STEEL', 'COPPER'):
-    for x in json.load(open(f'{B}/ml_ML_{fn}_WORKBOOK_ROWS.json')):
-        f = x['fields']; app = f.get('applications') or f.get('commonApplications') or ''
-        add(x['gradeDesignation'], 'metal', 'ml', u=str(app)[:140], d=rng(*first(f.get('density'))[:1]) if first(f.get('density')) else None, E=el(f.get('elasticity')), Sy=span(f.get('yield')), Su=span(f.get('uts')), k=span(f.get('thermalConductivity')), cs=str(f.get('corrosion') or '')[:60])
-for x in json.load(open(B + '/ml_ML_MASTER_CATALOGUE_DATA.json')):
-    add('Aluminio ' + x['grade'], 'metal', 'ml', u=x['commonApplications'][:140], d=x['density_g_cm3'], E=span(x['elasticityModulus_gpa']), Sy=span(x['yieldStrength_mpa']), Su=span(x['tensileStrength_mpa']), k=span(x['thermalConductivity_wmk']), cs=x['corrosionResistance'][:60])
-for x in json.load(open(B + '/ml_ML_TMGNZ_WORKBOOK.json')):
-    add({'Magnesium': 'Magnesio ', 'Titanium': 'Titanio ', 'Nickel': 'Níquel ', 'Zinc': 'Zinc '}.get(x['cat'], '') + x['name'], 'metal', 'ml', u=str(x.get('commonApplications') or '')[:140], d=x['rho'] / 1000 if x.get('rho') else None, E=x.get('E'), Sy=x.get('ys'), Su=x.get('uts'), k=x.get('k'))
+# ---- Revisión del 2026-12-25: datos que no cuadran con las demás fuentes o con la física. Se quita el número, no el material
+FIX = [('omd', 'Aluminium 7075', 'd'), ('mit', 'Aluminio 7075-T6', 'd'), ('mit', 'Concreto', 'E'), ('mit', 'Concreto', 'Sy'), ('mit', 'Latón 70/30 recocido', 'E'), ('mit', 'PVC rígido', 'E'), ('fc', 'Polypropylene', 'Su'), ('fc', 'PP-Generic', 'Su'), ('spool', 'Filamento Nylon', 'd'), ('spool', 'Filamento Polycarbonate (PC)', 'd')]
+hit = set()
+for r in R:
+    for s, n, k in FIX:
+        if r['s'] == s and r['n'] == n and k in r: del r[k]; hit.add((s, n, k))
+    # En plásticos, "tracción" menor que la fluencia es la tensión al romperse: se deja la mayor
+    if r['c'] == 'plástico' and isinstance(r.get('Sy'), float) and isinstance(r.get('Su'), float) and r['Sy'] > r['Su']: r['Su'] = r.pop('Sy')
+    if r['s'] == 'coors' and 'WC' in r['n']: r['Sf'] = [1550, 2330]
+print('corregidos', len(hit), 'sin usar', [x for x in FIX if x not in hit])
+R = [r for r in R if len(set(r) - {'n', 'c', 's', 'u', 'a', 'w'})]
 R = [r for r in R if not (isinstance(r.get('d'), (int, float)) and not .005 < r['d'] < 23)]
 json.dump({'version': '2026-12-25', 'fuentes': {k: v[:4] for k, v in SRC.items()}, 'materiales': R}, open(OUT, 'w'), ensure_ascii=False, separators=(',', ':'))
 print(len(R), os.path.getsize(OUT) // 1024, 'KB'); print(collections.Counter(r['c'] for r in R)); print(collections.Counter(r['s'] for r in R))
-# ---- Cruce de la fuente dudosa con las demás
-key = lambda n: set(re.findall(r'\b(?:[a-z]?\d{3,5}[a-z]?)\b', n.lower()))
-mid = lambda v: v if isinstance(v, (int, float)) else sum(v) / 2
-good = [r for r in R if CONF[r['s']] != 'baja' and r['c'] == 'metal']; bad = [r for r in R if r['s'] == 'ml']; dif = collections.defaultdict(list)
-for b in bad:
-    for g in good:
-        if key(b['n']) & key(g['n'] + ' ' + g.get('a', '')):
-            for p in ('d', 'E'):
-                if p in b and p in g: dif[p].append((abs(mid(b[p]) / mid(g[p]) - 1), b['n'][:30], g['n'][:30], b[p], g[p]))
-for p, l in dif.items(): l.sort(reverse=True); print(p, len(l), 'pares; dentro de 5 %:', round(sum(x[0] < .05 for x in l) / len(l) * 100), '%; peores', l[:4])

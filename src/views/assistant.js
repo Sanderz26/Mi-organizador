@@ -321,6 +321,8 @@ function runProposals(list, { force = false } = {}) {
 }
 
 /** Respuesta local (sin IA) y lectura en voz alta si corresponde */
+/** Lo que Aries dijo por su cuenta queda en la conversación, para poder responderle */
+export function rememberSaid(text) { chat.push({ role: 'assistant', content: text }); saveChat(); }
 function localReply(el, content, spoken, pending = 0) {
   chat.push({ role: 'assistant', content, at: Date.now() });
   saveChat();

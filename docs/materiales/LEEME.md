@@ -1,10 +1,12 @@
 # Tabla de materiales de Aries
 
-- `src/data/materiales.json`: 730 materiales, cada uno con su fuente (`s`) y nivel de confianza. Se genera con `crear.py`.
+- `src/data/materiales.json`: 334 materiales, cada uno con su fuente (`s`) y nivel de confianza. Se genera con `crear.py`.
 - `src/data/usos.js`: guía de qué se usa para fabricar cada cosa. Redactada por Claude con práctica común de ingeniería.
 - `novedades.json`: lo llena la búsqueda semanal. La app lo lee de la rama `main`. Cambiarlo no genera una versión nueva.
 
-Fuentes: Open Materials Database (CC0), FreeCAD (LGPL y CC-BY, Juergen Riegel y colaboradores), USDA Wood Handbook (dominio público), CoorsTek, Universidad de Bohemia Occidental, MIT 3.11 (D. Roylance), Engineering ToolBox, Walker Rubber, SpoolmanDB (MIT) y MaterialLab (MIT; sin fuente por dato, marcado "por confirmar").
+Fuentes: Open Materials Database (CC0), FreeCAD (LGPL y CC-BY, Juergen Riegel y colaboradores), USDA Wood Handbook (dominio público), CoorsTek, Universidad de Bohemia Occidental, MIT 3.11 (D. Roylance), Engineering ToolBox, Walker Rubber y SpoolmanDB (MIT).
+
+En el PC se suma la biblioteca de SolidWorks instalada (`electron/swmat.cjs`). Se lee de ahí cada vez y **no se copia al repositorio ni a otros dispositivos**, porque tiene derechos de autor.
 
 ## Formato de `novedades.json`
 
