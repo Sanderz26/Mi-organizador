@@ -5,6 +5,7 @@ import { gymWeeks } from './xp.js';
 import { slotToday } from './planner.js';
 import { isAndroid, showNotification } from './platform.js';
 import { sound } from './sound.js';
+import { weeklyNews, setTold } from './materials.js';
 
 const SLOTS = ['10:00', '17:30'];
 const MODE = 'organizador-consejos', LOG = 'organizador-consejos-dia';
@@ -95,19 +96,29 @@ function pick(i) {
 export function coachReminders() {
   if (coachMode() === 'no' || !isAndroid) return [];
   const out = [], now = Date.now(), l = log();
+  let nw = l.shown[1] ? null : newsSlot();
   for (const d of [0, 1]) {
     const day = toKey(addDays(new Date(), d));
     const used = new Set(d ? [] : [...Object.values(l.shown), ...l.gone]);
     const list = suggestions(day).filter((s) => !used.has(s.key));
     let n = 0;
-    SLOTS.forEach((_, i) => { const at = slotAt(day, i); if (at > now && list[n]) { out.push({ nid: 1900000000 + d * 10 + i, at, title: 'Aries', body: list[n].text }); n++; } });
+    SLOTS.forEach((_, i) => { const at = slotAt(day, i); if (at > now && i === 1 && nw) { out.push({ nid: 1900000000 + d * 10 + i, at, title: 'Aries', body: nw.text }); try { localStorage.setItem(NEWS, JSON.stringify({ id: nw.id, at })); } catch { /* */ } nw = null; } else if (at > now && list[n]) { out.push({ nid: 1900000000 + d * 10 + i, at, title: 'Aries', body: list[n].text }); n++; } });
   }
   return out;
 }
 
+// La novedad de materiales va en la segunda hora del día (17:30), en vez del consejo de ese momento
+const NEWS = 'organizador-novedad';
+function newsSlot() {
+  const n = weeklyNews();
+  if (!n) return null;
+  // En la tablet la notificación sale aunque la app esté cerrada: si ya sonó, no se repite
+  try { const p = JSON.parse(localStorage.getItem(NEWS) || 'null'); if (p?.id === n.id && p.at < Date.now()) { setTold(n.id); return null; } } catch { /* */ }
+  return n;
+}
 let started = false;
 /** canTalk: false si estás dictando, suena una alarma, etc. say: lee en voz alta */
-export function startCoach({ canTalk, say }) {
+export function startCoach({ canTalk, say, remember }) {
   if (started) return;
   started = true;
   const tick = async () => {
@@ -118,8 +129,10 @@ export function startCoach({ canTalk, say }) {
       if (now < at || now - at > 3 * 3600e3) continue;
       const focused = document.visibilityState === 'visible' && (window.native?.windowFocused ? await window.native.windowFocused().catch(() => false) : true);
       if (focused && (hasModal() || !canTalk())) return; // ocupado: se intenta al minuto siguiente
-      const s = pick(i);
+      const nw = i === 1 && !log().shown[1] ? newsSlot() : null;
+      const s = nw ? { key: 'news:' + nw.id, text: nw.text } : pick(i);
       if (!s) return;
+      if (nw) { setTold(nw.id); remember?.(nw.text); }
       const l = log();
       l.shown[i] = s.key;
       saveLog(l);

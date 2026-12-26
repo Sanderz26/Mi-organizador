@@ -16,8 +16,9 @@ import { startUpdates } from './updates.js';
 import { startSync } from './sync.js';
 import { openSearch } from './search.js';
 import { wakePrefs, startWake, onWakeStatus, resumeWake, pauseWake, AriesNative } from './wakeword.js';
-import { requestVoiceStart, assistantFree } from './views/assistant.js';
+import { requestVoiceStart, assistantFree, rememberSaid } from './views/assistant.js';
 import { startCoach } from './coach.js';
+import { loadSolidworks, refreshNews } from './materials.js';
 import { sound } from './sound.js';
 
 import * as home from './views/home.js';
@@ -198,7 +199,9 @@ async function boot() {
     let last = Date.now();
     setInterval(() => { const n = Date.now(), lag = n - last - 500; last = n; if (lag > 1000 && lag < 120000) window.native.logFreeze(`La interfaz se detuvo ${Math.round(lag / 100) / 10} s en ${parseHash().route}`); }, 500);
   }
-  startCoach({ canTalk: () => assistantFree() && !alarmBusy(), say: (t) => { pauseWake(); speak(t, resumeWake).catch(resumeWake); } });
+  startCoach({ canTalk: () => assistantFree() && !alarmBusy(), say: (t) => { pauseWake(); speak(t, resumeWake).catch(resumeWake); }, remember: rememberSaid });
+  loadSolidworks();
+  refreshNews();
   if (wakePrefs().on) startWake(onAries);
   onWakeStatus(drawWakeChip);
   syncHolidaysOnline().then((changed) => { if (changed && !hasModal()) render(); });

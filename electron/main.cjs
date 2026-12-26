@@ -300,6 +300,7 @@ function startMenuDirs() {
 }
 // Pantalla Holográfica
 require('./holo.cjs').register({ ipcMain, app, shell: require('electron').shell });
+require('./swmat.cjs').register({ ipcMain, app, shell: require('electron').shell });
 
 ipcMain.handle('apps:list', async () => {
   const out = [];

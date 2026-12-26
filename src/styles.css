@@ -381,3 +381,12 @@ input[type="range"] { accent-color: var(--accent); width: 100%; }
 .mission-first input { flex: 1; min-width: 0; height: 46px; padding: 0 14px; font: inherit; color: var(--ink); background: var(--surface, #fff); border: 1px solid var(--line, #d5dade); border-radius: 10px; }
 .mission-first .btn { height: 46px; }
 @media (max-height: 640px) { .mission-pad .btn { height: 46px; } .mission-q { font-size: 40px; } }
+
+/* Tabla de materiales */
+.mat-tabs { margin-bottom: 12px; flex-wrap: wrap; }
+.mat-find { display: grid; grid-template-columns: 1fr minmax(140px, 220px); gap: 8px; margin-bottom: 8px; }
+.mat-row { padding: 11px 0; border-top: 1px solid var(--line); display: grid; gap: 4px; font-size: 14px; }
+.mat-row .split { align-items: center; }
+.mat-h { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.mat-h .pill { flex: none; }
+@media (max-width: 560px) { .mat-find { grid-template-columns: 1fr; } }

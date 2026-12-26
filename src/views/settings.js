@@ -8,6 +8,7 @@ import { sound } from '../sound.js';
 import { currentWeight, bmiInfo, energy, goalProgress, ACTIVITY, GOALS } from '../health.js';
 import { upsert } from '../store.js';
 import { syncCardHtml, bindSyncCard } from './syncui.js';
+import { openMaterials } from './materials.js';
 import { aiCardHtml, bindAiCard } from './aiui.js';
 import { checkForUpdates, installUpdate, updateStatus, APP_VERSION } from '../updates.js';
 
@@ -95,6 +96,10 @@ export function render(el) {
       ${F('kwhCost', 'Precio del kWh', 'number', 'step="10"', 'Míralo en tu factura de luz.')}
       <p class="full tiny faint">Los pedidos ya guardados conservan los costos con los que se registraron.</p>
     </div></div>
+    <div class="card"><div class="card-head"><h2>${icon('package', 18)} Materiales</h2></div>
+      <p class="small">La tabla que consulta Aries para recomendar materiales, con la fuente de cada dato, y las novedades de la semana.</p>
+      <div class="split" style="margin-top:8px"><button class="btn sm" data-mats>Ver materiales</button></div>
+    </div>
     <div class="card"><div class="card-head"><h2>${icon('download', 18)} Actualizaciones</h2></div>
       <p class="small">Tienes la versión <b>${APP_VERSION}</b>. ${isWindows ? 'La app busca versiones nuevas sola, las descarga en segundo plano y las instala al reiniciarse.' : isAndroid ? 'La app revisa si hay versiones nuevas y te avisa para descargarlas.' : ''}</p>
       <p class="small muted" data-updmsg style="margin:8px 0">${updMsg(updateStatus())}</p>
@@ -141,6 +146,7 @@ export function render(el) {
     if (b.dataset.usekcal) { state.settings.calorieGoal = Number(b.dataset.usekcal); sound('complete'); toast('Meta de calorías actualizada'); commit(); }
     else if (b.dataset.useprot) { state.settings.proteinGoal = Number(b.dataset.useprot); sound('complete'); toast('Meta de proteína actualizada'); commit(); }
     else if ('freezes' in b.dataset) { const t = await window.native.readFreezes(); if (!t.trim()) toast('No hay congelamientos registrados'); else { await navigator.clipboard.writeText(t.split('\n').slice(-60).join('\n')); toast('Informe copiado: pégalo en el chat', { icon: 'check' }); } }
+    else if ('mats' in b.dataset) openMaterials();
     else if ('chkupd' in b.dataset) {
       el.querySelector('[data-updmsg]').textContent = 'Buscando…';
       const s = await checkForUpdates(true);
