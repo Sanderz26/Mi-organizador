@@ -22,6 +22,8 @@ import { prepareEdit, applyEdit, undoEdit, kindName } from '../edits.js';
 import { planWeek } from '../planner.js';
 import { holoSupported, holoState } from '../holo.js';
 import { natural, vary } from '../natural.js';
+import { materialBrief, lookupMaterials, newsNote, markTold, addNews, refreshNews } from '../materials.js';
+import { openMaterials } from './materials.js';
 import { holoTalk, holoAsking, holoFocus, holoFromAI, holoTable, holoBrief, findPieces, noteMention } from '../holodata.js';
 import { openOral, oralDialog } from './oral.js';
 import { pickPhoto, shrink, readPhoto } from '../photo.js';
@@ -108,11 +110,13 @@ function actionLabel(a) {
     case 'entrenamiento': return { ic: 'barbell', t: `Entrenamiento: ${a.grupo || ''}`, s: [(a.ejercicios || []).map((e) => `${e.nombre} ${e.series || ''}x${e.reps || ''}${e.peso ? ' ' + e.peso + ' kg' : ''}`).join(', '), a.fecha].filter(Boolean).join(' · ') };
     case 'cliente': return { ic: 'user', t: `Cliente: ${a.nombre || ''}`, s: [a.telefono, a.ciudad].filter(Boolean).join(' · ') };
     case 'pedido': return { ic: 'receipt', t: `Pedido: ${a.descripcion || ''}`, s: [a.cliente, a.precio ? fmtMoney(a.precio) : '', a.estado].filter(Boolean).join(' · ') };
+    case 'ver_materiales': return { ic: 'package', t: 'Tabla de materiales', s: '' };
+    case 'agregar_material': return { ic: 'plus', t: `Agregar a materiales: ${a.nombre || ''}`, s: '' };
     case 'holograma': return { ic: 'sparkles', t: `Holograma: ${String(a.orden || '').replace(/_/g, ' ')}${a.pieza || a.nombre ? ' ' + (a.pieza || a.nombre) : ''}`, s: '' };
     case 'abrir_app': return { ic: 'external-link', t: `Abrir ${a.app || 'app'}`, s: '' };
     case 'abrir': return { ic: 'external-link', t: { youtube: 'YouTube', spotify: 'Spotify', maps: 'Mapa', ruta: 'Ruta', whatsapp: 'WhatsApp', llamar: 'Llamar', web: 'Buscar en internet' }[a.destino] || 'Abrir', s: a.consulta || a.texto || a.telefono || '' };
     case 'abrir_documento': return { ic: 'file', t: `Abrir documento: ${a.nombre || ''}`, s: '' };
-    case 'calcular': case 'buscar_correos': case 'buscar_documentos': case 'leer_documento': case 'datos_holograma': return { ic: 'search', t: 'Consulta', s: '' };
+    case 'calcular': case 'buscar_correos': case 'buscar_documentos': case 'leer_documento': case 'datos_holograma': case 'buscar_material': return { ic: 'search', t: 'Consulta', s: '' };
     case 'recordar': return { ic: 'star', t: `Recordar: ${a.texto || ''}`, s: 'Memoria del asistente' };
     case 'olvidar': { const m = findMemory(a.texto || ''); return { ic: 'trash', t: `Olvidar: ${m?.text || a.texto || ''}`, s: m ? 'Se borra de la memoria del asistente' : 'No encontré ese recuerdo' }; }
     case 'alarma': return { ic: 'alarm', t: `Alarma ${a.hora || ''}${a.titulo ? ' · ' + a.titulo : ''}`, s: [(a.dias || []).length ? a.dias.join(', ') : a.fecha ? 'una vez · ' + a.fecha : 'una vez', { tablet: 'tableta', pc: 'PC', ambos: 'tableta y PC' }[a.dispositivo || 'tablet']].filter(Boolean).join(' · ') };
@@ -217,11 +221,13 @@ function matchAlarm(a) {
 }
 
 // ---------- Acciones inmediatas y consultas ----------
-const INSTANT = new Set(['holograma', 'abrir_app', 'abrir', 'abrir_documento', 'examen_oral']);
-const LOOKUPS = new Set(['calcular', 'buscar_correos', 'buscar_documentos', 'leer_documento', 'datos_holograma']);
+const INSTANT = new Set(['ver_materiales', 'agregar_material', 'holograma', 'abrir_app', 'abrir', 'abrir_documento', 'examen_oral']);
+const LOOKUPS = new Set(['calcular', 'buscar_correos', 'buscar_documentos', 'leer_documento', 'datos_holograma', 'buscar_material']);
 
 async function runInstant(a) {
   if (a.tipo === 'abrir_app') return `Abrí ${await openApp(a.app || '')}.`;
+  if (a.tipo === 'ver_materiales') { openMaterials(); return ''; }
+  if (a.tipo === 'agregar_material') return addNews(a.nombre || '');
   if (a.tipo === 'holograma') return holoFromAI(a);
   if (a.tipo === 'abrir') return quickOpen(a);
   if (a.tipo === 'examen_oral') {
@@ -247,6 +253,7 @@ const mailDate = (d) => { const t = new Date(d); return isNaN(t) ? d : t.toLocal
 async function runLookup(a) {
   try {
     if (a.tipo === 'datos_holograma') return holoSupported() ? 'Datos de las piezas:\n' + (await holoTable(a.pieza || '')) : 'El holograma solo se maneja desde el PC.';
+    if (a.tipo === 'buscar_material') return 'Tabla de materiales:\n' + lookupMaterials(a);
     if (a.tipo === 'calcular') return 'Calculadora: ' + (await calculate(a));
     if (a.tipo === 'buscar_correos') {
       if (!gmailReady()) return 'Gmail no está conectado: dile al usuario que lo conecte en Ajustes → Asistente de IA → Correos.';
@@ -368,7 +375,7 @@ async function sendOne(el, text, { byVoice = false } = {}) {
     const holo = holoSupported() ? await holoState() : null;
     const recentText = chat.slice(-5).map((m) => String(m.content)).join(' ');
     const model3d = holo ? await holoBrief(holo, text, recentText) : '';
-    const caps = `\n\n# Este dispositivo\nGmail conectado: ${gmailReady() ? 'sí' : 'no'}. Puede abrir apps y documentos: ${docsSupported() ? 'sí' : 'no (solo en la app instalada)'}.${holo ? '' : holoSupported() ? ' La Pantalla Holográfica está cerrada (se abre con holograma, orden iniciar).' : ' El holograma solo se maneja desde el PC.'}${model3d}`;
+    const caps = `\n\n# Este dispositivo\nGmail conectado: ${gmailReady() ? 'sí' : 'no'}. Puede abrir apps y documentos: ${docsSupported() ? 'sí' : 'no (solo en la app instalada)'}.${holo ? '' : holoSupported() ? ' La Pantalla Holográfica está cerrada (se abre con holograma, orden iniciar).' : ' El holograma solo se maneja desde el PC.'}${model3d}${materialBrief(text, chat.slice(-5, -1).map((m) => String(m.content)).join(' '), holo ? holoFocus(holo) : '')}${newsNote(text)}`;
     const prev = chat.slice(0, -1).filter((m) => m.role === 'user').at(-1)?.content || '';
     const effort = thinkLevel(text);
     const makeSystem = (budget) => SYSTEM + pendNote + caps + (spoken ? '\n\n# Respuesta hablada\nEsta respuesta se va a leer en voz alta. Escribe "respuesta" como hablaría una persona: frases cortas y naturales, sin listas, viñetas, negritas, emojis ni símbolos. Casi siempre bastan 1 a 3 frases; alárgate solo si el tema lo pide o te lo piden.' : '') + '\n\n# Datos del usuario\n' + buildContext(text, budget, { recent: prev });
@@ -424,6 +431,8 @@ async function sendOne(el, text, { byVoice = false } = {}) {
       for (const a of no) a._dropped = true;
       if (yes.length) { const r = runProposals(yes); if (!/listo/i.test(String(reply.respuesta || ''))) extra = r; }
     }
+    markTold(String(reply.respuesta || ''));
+    refreshNews();
     if (holo) noteMention(String(reply.respuesta || ''), holo);
     // Lo que está por confirmar se lee con todos sus datos (así no hay que abrir la app para verlo)
     const open = actions.filter((a) => !INSTANT.has(a.tipo) && a.tipo !== 'recordar');
