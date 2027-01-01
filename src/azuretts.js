@@ -105,7 +105,7 @@ export async function synthesize(text, { voice, rate = 1, pitch = 1, style } = {
   let r = await send(st);
   // Si la voz no acepta el estilo, se intenta sin él
   if (r.status === 400 && st) r = await send('');
-  if (r.status !== 200 || !r.b64) throw new Error(azureError(r.status));
+  if (r.status !== 200 || !r.b64) { const e = new Error(azureError(r.status)); e.quota = r.status === 429 || r.status === 403; throw e; }
   addUsage(t.length);
   return r.b64;
 }

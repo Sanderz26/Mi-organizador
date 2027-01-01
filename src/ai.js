@@ -1,7 +1,7 @@
 // Asistente de IA: proveedores (Groq, Gemini, Claude), contexto de la app y acciones
 import { state } from './store.js';
 import { httpRequest } from './platform.js';
-import { track } from './aiuse.js';
+import { track, spent, modelName } from './aiuse.js';
 
 export const PROVIDERS = {
   groq: { name: 'Groq', note: 'Gratis con límites diarios · muy rápido', keyUrl: 'https://console.groq.com/keys', model: 'openai/gpt-oss-120b', budget: 8000 },
@@ -14,14 +14,14 @@ const LS = 'organizador-ia';
 export function localAiConfig() {
   let c = {};
   try { c = JSON.parse(localStorage.getItem(LS) || '{}'); } catch { /* */ }
-  return { provider: c.provider || '', keys: c.keys || {}, models: c.models || {}, lists: c.lists || {} };
+  return { provider: c.provider || '', keys: c.keys || {}, models: c.models || {}, lists: c.lists || {}, auto: c.auto !== false, listAt: c.listAt || 0 };
 }
 /** Configuración efectiva: lo local manda; lo compartido (sincronizado por Drive) completa lo que falte */
 export function aiConfig() {
   const c = localAiConfig();
   const sh = state.settings.aiShared || null;
   const provider = c.provider || sh?.provider || 'groq';
-  return { provider, keys: { ...(sh?.keys || {}), ...c.keys }, models: { ...(sh?.models || {}), ...c.models }, lists: c.lists, shared: !!sh?.keys?.[provider] };
+  return { provider, keys: { ...(sh?.keys || {}), ...c.keys }, models: { ...(sh?.models || {}), ...c.models }, lists: c.lists, auto: c.auto, shared: !!sh?.keys?.[provider] };
 }
 export function saveAiConfig(c) {
   const { shared, ...rest } = c;
@@ -38,7 +38,7 @@ export function setAiShared(on) {
     state.settings.aiShared = Object.keys(keys).length ? { ...state.settings.aiShared, keys } : null;
   }
 }
-export const aiReady = () => { const c = aiConfig(); return !!c.keys[c.provider]; };
+export const aiReady = () => { const c = aiConfig(); return !!c.keys[c.provider] || isAuto(c); };
 const modelOf = (c) => c.models[c.provider] || PROVIDERS[c.provider].model;
 
 function fail(status, text, provider) {
@@ -47,7 +47,7 @@ function fail(status, text, provider) {
   const detail = msg ? ` (detalle: ${msg.slice(0, 180)})` : '';
   let e;
   // Modelo que no sirve para esta clave: no existe, cambió de nombre o no está en el plan gratis
-  const modelIssue = status === 404 || (status === 400 && /model|not found|not supported/i.test(msg)) || (status === 429 && /limit: 0|free_tier.*limit|not available|billing/i.test(msg)) || (status === 403 && /model|not available|billing/i.test(msg));
+  const modelIssue = status === 404 || (status === 400 && /model|not found|not supported/i.test(msg)) || (status === 429 && /limit: 0\b/i.test(msg)) || (status === 403 && /model|not available|billing/i.test(msg));
   if (modelIssue) e = new Error('Ese modelo no está disponible para tu clave' + detail);
   else if (status === 400 && /credit|balance/i.test(msg)) e = new Error('No tienes saldo en la Claude Console.');
   else if (status === 401 || status === 403 || /api key|API_KEY_INVALID|invalid x-api-key|authentication/i.test(msg)) e = new Error('La clave no es válida. Revísala en Ajustes → Asistente.' + detail);
@@ -100,8 +100,57 @@ function rest(model, msg) {
   const ms = w ? ((+w[1] || 0) * 3600 + (+w[2] || 0) * 60 + (+w[3] || 0)) * 1000 : 0;
   restUntil[model] = Date.now() + Math.min(Math.max(ms, 5000), 6 * 3600e3);
 }
+// ---------- Automático: siempre la IA más inteligente que tenga cupo ----------
+const nap = {}; // modelos saturados o que no responden: se saltan un rato
+/** Modelos Flash de Gemini de esta clave, del más nuevo al más viejo */
+async function geminiModels(cfg) {
+  let list = cfg.lists.gemini || [];
+  const c = localAiConfig();
+  if (!list.length || Date.now() - c.listAt > 7 * 864e5) {
+    try { list = await listModels('gemini', cfg.keys.gemini); c.lists.gemini = list; c.listAt = Date.now(); saveAiConfig(c); } catch { /* se usa la lista anterior */ }
+  }
+  const r = rankModels('gemini', list).filter((m) => /^gemini-[\d.]+-flash(-lite)?$/.test(m));
+  const full = r.filter((m) => !/lite/.test(m)).slice(0, 3), lite = r.filter((m) => /lite/.test(m)).slice(0, 1);
+  return full.length || lite.length ? { full, lite } : { full: ['gemini-3.8-flash'], lite: [] };
+}
+/** Orden en que se intentan. Claude solo entra si él lo eligió como proveedor, porque cobra */
+export async function smartOrder(cfg, { vision = false, light = false } = {}) {
+  const k = cfg.keys, g = k.gemini ? await geminiModels(cfg) : { full: [], lite: [] };
+  const on = (provider, l) => l.map((model) => ({ provider, model }));
+  const groq = !k.groq ? [] : vision ? [await visionModel({ ...cfg, provider: 'groq' })] : [PROVIDERS.groq.model, ...GROQ_SPARE];
+  const all = [...(cfg.provider === 'claude' && k.claude ? on('claude', [modelOf(cfg)]) : []), ...on('gemini', g.full), ...on('groq', groq.slice(0, 1)), ...on('gemini', g.lite), ...on('groq', groq.slice(1))];
+  // Para cambiar unas palabras no se gasta el cupo de los mejores
+  return light ? [...all.filter((x) => x.provider === 'groq').reverse(), ...on('gemini', g.lite)] : all;
+}
+export const isAuto = (c = aiConfig()) => c.auto && !!(c.keys.groq || c.keys.gemini);
+export const orderText = (l) => l.map((x) => modelName({ model: x.model })).join(' → ');
+async function completeSmart(opts, cfg) {
+  const t0 = Date.now(), order = await smartOrder(cfg, opts);
+  const free = order.filter((x) => !spent(x.provider, x.model) && !((nap[x.model] || 0) > Date.now()));
+  let first = null, big = null, limits = 0, tried = 0;
+  for (const { provider, model } of free.length ? free : order.slice(-1)) {
+    const left = 56000 - (Date.now() - t0);
+    if (left < 4000) break;
+    if (provider === 'gemini' && first && left < 40000) continue; // ya se perdió tiempo: sigue con uno rápido
+    const t1 = Date.now(), timeout = provider === 'gemini' ? (opts.effort || opts.vision ? 30000 : 20000) : 0;
+    tried++;
+    try { return await completeWith({ ...opts, timeout, cfg: { ...cfg, provider } }, model); }
+    catch (e) {
+      if (globalThis.navigator?.onLine === false) throw e;
+      if (e.tooBig) big = e;
+      if (e.limit) limits++;
+      if (e.modelIssue) nap[model] = Date.now() + 6 * 3600e3;
+      else if (e.busy || (timeout && Date.now() - t1 > timeout - 1000)) nap[model] = Date.now() + 3 * 60e3;
+      first ||= e;
+    }
+  }
+  if (big) throw big;
+  if (tried && limits === tried) { const e = new Error('Se llegó al límite gratis de todas tus IA por ahora. En Ajustes, Asistente, puedes ver cuándo se libera cada una.'); e.limit = true; throw e; }
+  throw first || new Error('La IA no respondió. Inténtalo de nuevo.');
+}
 async function completeAny(opts) {
   const cfg = opts.cfg || aiConfig();
+  if (!opts.cfg && !opts.solo && isAuto(cfg)) return completeSmart(opts, cfg);
   if (cfg.provider !== 'groq') return completeModel(opts);
   const main = modelOf(cfg), all = [main, ...GROQ_SPARE.filter((m) => m !== main)];
   let err;
@@ -160,6 +209,7 @@ async function visionModel(cfg) {
 /** Pregunta con fotos */
 export async function completeVision(opts) {
   const cfg = aiConfig();
+  if (isAuto(cfg)) return complete({ ...opts, vision: true });
   if (!cfg.keys[cfg.provider]) throw new Error('Configura el asistente en Ajustes → Asistente.');
   const model = await visionModel(cfg);
   let t;
@@ -168,7 +218,9 @@ export async function completeVision(opts) {
   } catch (e) { if (e.modelIssue) throw new Error('Tu proveedor de IA no tiene disponible un modelo que entienda fotos con esta clave.'); throw e; } finally { clearTimeout(t); }
 }
 
-async function completeWith({ system, messages, json = true, maxTokens = 1800, temperature = 0.3, cfg, effort = '', vision = false }, model) {
+async function completeWith({ system, messages, json = true, maxTokens = 1800, temperature = 0.3, cfg, effort = '', vision = false, timeout = 0 }, model) {
+  // Cada proveedor admite una cantidad distinta de datos
+  if (typeof system === 'function') system = system(PROVIDERS[cfg.provider].budget);
   const key = cfg.keys[cfg.provider];
   if (cfg.provider === 'groq') {
     // Los modelos que razonan gastan tokens pensando: se les da más margen y razonamiento corto
@@ -183,16 +235,22 @@ async function completeWith({ system, messages, json = true, maxTokens = 1800, t
     return JSON.parse(r.text).choices?.[0]?.message?.content || '';
   }
   if (cfg.provider === 'gemini') {
+    // Gemini 3 en adelante piensa antes de responder; lo que piensa cuenta como salida
+    const g3 = /gemini-([3-9]|\d\d)|latest/.test(model);
     const body = {
       systemInstruction: { parts: [{ text: system }] },
       contents: messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }, ...(m.images || []).map((d) => ({ inlineData: { mimeType: 'image/jpeg', data: d } }))] })),
-      generationConfig: { temperature, maxOutputTokens: maxTokens * 2, ...(json ? { responseMimeType: 'application/json' } : {}) },
+      generationConfig: { ...(g3 ? {} : { temperature }), maxOutputTokens: maxTokens * 2 + (g3 ? 4000 : 0), ...(json ? { responseMimeType: 'application/json' } : {}) },
     };
-    const r = await httpRequest({ method: 'POST', url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const post = (b) => httpRequest({ method: 'POST', url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' }, body: JSON.stringify(b), timeout });
+    let r = await post(g3 ? { ...body, generationConfig: { ...body.generationConfig, thinkingConfig: { thinkingLevel: effort ? 'medium' : 'low' } } } : body);
+    if (g3 && r.status === 400 && /think/i.test(r.text)) r = await post(body);
     track('gemini', model, r);
     if (r.status !== 200) throw fail(r.status, r.text, 'gemini');
     const j = JSON.parse(r.text);
-    return (j.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
+    const out = (j.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('');
+    if (!out.trim()) { const e = new Error('Gemini no devolvió respuesta. Inténtalo de nuevo.'); e.busy = true; throw e; }
+    return out;
   }
   const r = await httpRequest({
     method: 'POST', url: 'https://api.anthropic.com/v1/messages',

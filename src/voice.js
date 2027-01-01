@@ -1,6 +1,6 @@
 // Voz: dictado (Android nativo o Whisper de Groq) y lectura en voz alta (voz del sistema)
 import { SpeechRecognition } from '@capacitor-community/speech-recognition';
-import { track } from './aiuse.js';
+import { track, spent } from './aiuse.js';
 import { TextToSpeech } from '@capacitor-community/text-to-speech';
 import { isAndroid, httpMultipart } from './platform.js';
 import { aiConfig } from './ai.js';
@@ -27,35 +27,36 @@ export async function canDictate() {
 
 const blobToB64 = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = rej; r.readAsDataURL(blob); });
 
+// Dictado: primero el más preciso; si se queda sin cupo, el otro (cada uno tiene su propio tope)
+const WHISPER = ['whisper-large-v3', 'whisper-large-v3-turbo'];
+async function whisper(file) {
+  const free = WHISPER.filter((m) => !spent('dictado', m));
+  let r;
+  for (const model of free.length ? free : WHISPER.slice(-1)) {
+    r = await httpMultipart({
+      url: 'https://api.groq.com/openai/v1/audio/transcriptions',
+      headers: { Authorization: 'Bearer ' + groqKey() },
+      fields: { model, language: 'es', response_format: 'json', temperature: 0 },
+      file: { field: 'file', ...file },
+    });
+    track('dictado', model, r);
+    if (r.status === 200) return (JSON.parse(r.text).text || '').trim();
+    if (r.status === 401) throw new Error('La clave de Groq no es válida.');
+  }
+  if (r.status === 429) throw new Error('Se acabó por ahora el cupo gratis de dictado. En Ajustes, Asistente, puedes ver cuándo se libera.');
+  throw new Error('No se pudo transcribir el audio (' + r.status + ').');
+}
 /** Transcribe un WAV en base64 (grabado por la tableta) */
 export async function transcribeB64(b64) {
   if (!groqKey()) throw new Error('Para escucharte sobre otras apps necesito la clave de Groq.');
-  const r = await httpMultipart({
-    url: 'https://api.groq.com/openai/v1/audio/transcriptions',
-    headers: { Authorization: 'Bearer ' + groqKey() },
-    fields: { model: 'whisper-large-v3-turbo', language: 'es', response_format: 'json', temperature: 0 },
-    file: { field: 'file', name: 'voz.wav', mime: 'audio/wav', b64 },
-  });
-  track('dictado', 'whisper-large-v3-turbo', r);
-  if (r.status !== 200) throw new Error('No se pudo transcribir el audio (' + r.status + ').');
-  return (JSON.parse(r.text).text || '').trim();
+  return whisper({ name: 'voz.wav', mime: 'audio/wav', b64 });
 }
 
 /** Transcribe audio con Whisper en Groq */
 async function transcribe(blob) {
   const mime = blob.type || 'audio/webm';
   const ext = mime.includes('ogg') ? 'ogg' : mime.includes('mp4') ? 'm4a' : 'webm';
-  const r = await httpMultipart({
-    url: 'https://api.groq.com/openai/v1/audio/transcriptions',
-    headers: { Authorization: 'Bearer ' + groqKey() },
-    fields: { model: 'whisper-large-v3-turbo', language: 'es', response_format: 'json', temperature: 0 },
-    file: { field: 'file', name: `voz.${ext}`, mime: mime.split(';')[0], b64: await blobToB64(blob) },
-  });
-  track('dictado', 'whisper-large-v3-turbo', r);
-  if (r.status === 401) throw new Error('La clave de Groq no es válida.');
-  if (r.status === 429) throw new Error('Llegaste al límite gratis de dictado por ahora. Espera un minuto.');
-  if (r.status !== 200) throw new Error('No se pudo transcribir el audio (' + r.status + ').');
-  return (JSON.parse(r.text).text || '').trim();
+  return whisper({ name: `voz.${ext}`, mime: mime.split(';')[0], b64: await blobToB64(blob) });
 }
 
 /**
@@ -211,15 +212,18 @@ let gen = 0;
 // Con la app en segundo plano (carita chiquita) la voz de Azure la reproduce Android
 let audioSink = null;
 export const setAudioSink = (sink) => { audioSink = sink; }; // cada lectura nueva invalida las anteriores
-let azureWarned = false;
+let azureWarned = false, azureRest = 0;
 
 /** Lee con Azure. Devuelve false si no se pudo (para usar la voz del dispositivo). */
 async function speakAzure(t, pref, finish, opts) {
+  // Sin cupo en Azure: se usa la otra voz y se vuelve a probar a la media hora
+  if (!opts.strict && Date.now() < azureRest) return false;
   const my = gen;
   let b64;
   try { b64 = await synthesize(t, { rate: pref.rate || 1, pitch: pref.pitch || 1, voice: opts.azureVoice, style: opts.style }); }
   catch (e) {
     if (opts.strict) throw e;
+    if (e.quota) azureRest = Date.now() + 30 * 60e3;
     if (!azureWarned) { azureWarned = true; toast('Voz de Azure no disponible: ' + e.message + ' Uso la voz del dispositivo.', { ms: 6000 }); }
     return false;
   }

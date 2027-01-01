@@ -69,12 +69,15 @@ export function usageRows() {
     return { kind, model, req: acc ? Math.max(mine, acc.lim - acc.rem) : mine, reqMax, tok: Math.max(sum('k'), x.full && x.used?.at === x.full.at ? x.used.v : 0), tokMax: x.tok || f.tok || 0, fails: sum('f'), account: !!acc, tokAll: !!(x.full && x.used?.at === x.full.at), at: x.at || 0, full: x.full && (x.full.until ? x.full.until > now : now - x.full.at < (x.full.day ? HOUR : 60e3)) ? x.full : null };
   }).filter((r) => r.req || r.full).sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || b.req - a.req);
 }
+/** ¿Ese modelo está sin cupo en este momento? */
+export function spent(kind, model) { const f = load().m[`${kind}|${model}`]?.full, now = Date.now(); return !!f && (f.until ? f.until > now : now - f.at < (f.day ? HOUR : 60e3)); }
 export const claudeSpend = () => load().usd;
 export const part = (r) => Math.min(1, Math.max(r.reqMax ? r.req / r.reqMax : 0, r.tokMax ? r.tok / r.tokMax : 0, r.full ? 1 : 0));
 export function resetUsage() { save({ m: {}, usd: { month: month(), v: 0, n: 0, sin: 0 } }); }
-const NAME = { 'openai/gpt-oss-120b': 'GPT-OSS 120B', 'openai/gpt-oss-20b': 'GPT-OSS 20B', 'qwen/qwen3.8-27b': 'Qwen 3.8 27B', 'whisper-large-v3-turbo': 'Dictado por voz' };
-export const modelName = (r) => NAME[r.model] || r.model.replace(/^.*\//, '');
+const NAME = { 'openai/gpt-oss-120b': 'GPT-OSS 120B', 'openai/gpt-oss-20b': 'GPT-OSS 20B', 'qwen/qwen3.8-27b': 'Qwen 3.8 27B', 'whisper-large-v3': 'Dictado por voz', 'whisper-large-v3-turbo': 'Dictado de repuesto' };
+export const modelName = (r) => NAME[r.model] || (/^(gemini|claude)-/.test(r.model) ? r.model.replace(/^claude-(\w+)-(\d+)-(\d+).*$/, 'claude-$1-$2.$3').split('-').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ') : r.model.replace(/^.*\//, ''));
 export const provName = (r) => ({ groq: 'Groq', dictado: 'Groq', gemini: 'Gemini', claude: 'Claude' }[r.kind]);
+export const fullName = (r) => (modelName(r).startsWith(provName(r)) ? modelName(r) : `${provName(r)} · ${modelName(r)}`);
 export const usd = (v) => `${new Intl.NumberFormat('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: v < 0.1 ? 4 : 2 }).format(v)} dólares`;
 const hm = (t) => new Date(t).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' });
 export function fullText(r) { return !r.full ? '' : r.full.until ? `Agotado. Se libera cerca de las ${hm(r.full.until)}` : 'Agotado por ahora'; }
@@ -82,6 +85,6 @@ export function fullText(r) { return !r.full ? '' : r.full.until ? `Agotado. Se 
 export function usageNote(question) {
   const t = String(question).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   if (!/\bcupo|\btokens?\b|\bapis?\b|limite (?:gratis|diario|de (?:groq|gemini|uso|mensajes))|cuantos mensajes (?:me )?(?:quedan|llevo)|uso de (?:la |las )?(?:ia|api)|cuanto (?:he|llevo) gasta\w* en (?:la )?(?:ia|claude|api)/.test(t)) return '';
-  const c = claudeSpend(), l = usageRows().map((r) => `- ${provName(r)} ${modelName(r)}: ${r.req}${r.reqMax ? ` de ${r.reqMax}` : ''} mensajes${r.tok ? ` y ${r.tok}${r.tokMax ? ` de ${r.tokMax}` : ''} tokens` : ''} en el día${r.full ? '. ' + fullText(r) : ''}`);
+  const c = claudeSpend(), l = usageRows().map((r) => `- ${fullName(r)}: ${r.req}${r.reqMax ? ` de ${r.reqMax}` : ''} mensajes${r.tok ? ` y ${r.tok}${r.tokMax ? ` de ${r.tokMax}` : ''} tokens` : ''} en el día${r.full ? '. ' + fullText(r) : ''}`);
   return `\n\n# Uso de la IA\n${l.join('\n') || 'Hoy no se ha usado.'}${c.n ? `\nClaude este mes: ${usd(c.v)} en ${c.n} mensajes.` : ''}\nEs lo contado en este dispositivo; los mensajes de Groq incluyen toda la cuenta si él lo informó. El detalle está en Ajustes, Asistente.`;
 }
