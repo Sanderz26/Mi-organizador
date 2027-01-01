@@ -2,7 +2,7 @@
 import { state, commit, upsert, activeSubjects, subjectName, SUBJECT_COLORS } from '../store.js';
 import { icon } from '../icons.js';
 import { DAYS, esc, toast, todayKey, norm, weekKey, parseKey, fmtMoney } from '../util.js';
-import { aiConfig, aiReady, complete, buildContext, thinkLevel, SYSTEM, parseJsonReply, PROVIDERS, claimsDone } from '../ai.js';
+import { isAuto, aiConfig, aiReady, complete, buildContext, thinkLevel, SYSTEM, parseJsonReply, PROVIDERS, claimsDone } from '../ai.js';
 import { award, RULES } from '../xp.js';
 import { awardStudy } from '../timer.js';
 import { toggleTask } from './tasks.js';
@@ -24,6 +24,7 @@ import { holoSupported, holoState } from '../holo.js';
 import { natural, vary } from '../natural.js';
 import { materialBrief, lookupMaterials, newsNote, markTold, addNews, refreshNews } from '../materials.js';
 import { openMaterials } from './materials.js';
+import { usageNote } from '../aiuse.js';
 import { holoTalk, holoAsking, holoFocus, holoFromAI, holoTable, holoBrief, findPieces, noteMention } from '../holodata.js';
 import { openOral, oralDialog } from './oral.js';
 import { pickPhoto, shrink, readPhoto } from '../photo.js';
@@ -369,7 +370,6 @@ async function sendOne(el, text, { byVoice = false } = {}) {
   draw(el);
   faceEvent('thinking');
   try {
-    const cfg = aiConfig();
     // Si pregunta por la impresora, se consulta en ese momento (máximo 3 s)
     if (/impres|impresora|printer/i.test(text) && printerIp()) await Promise.race([pollPrinter(), new Promise((r) => setTimeout(r, 3000))]);
     const spoken = (byVoice && voiceMode !== 'apagada') || voiceMode === 'siempre';
@@ -377,11 +377,11 @@ async function sendOne(el, text, { byVoice = false } = {}) {
     const holo = holoSupported() ? await holoState() : null;
     const recentText = chat.slice(-5).map((m) => String(m.content)).join(' ');
     const model3d = holo ? await holoBrief(holo, text, recentText) : '';
-    const caps = `\n\n# Este dispositivo\nGmail conectado: ${gmailReady() ? 'sí' : 'no'}. Puede abrir apps y documentos: ${docsSupported() ? 'sí' : 'no (solo en la app instalada)'}.${holo ? '' : holoSupported() ? ' La Pantalla Holográfica está cerrada (se abre con holograma, orden iniciar).' : ' El holograma solo se maneja desde el PC.'}${model3d}${materialBrief(text, chat.slice(-5, -1).map((m) => String(m.content)).join(' '), holo ? holoFocus(holo) : '')}${newsNote(text)}`;
+    const caps = `\n\n# Este dispositivo\nGmail conectado: ${gmailReady() ? 'sí' : 'no'}. Puede abrir apps y documentos: ${docsSupported() ? 'sí' : 'no (solo en la app instalada)'}.${holo ? '' : holoSupported() ? ' La Pantalla Holográfica está cerrada (se abre con holograma, orden iniciar).' : ' El holograma solo se maneja desde el PC.'}${model3d}${materialBrief(text, chat.slice(-5, -1).map((m) => String(m.content)).join(' '), holo ? holoFocus(holo) : '')}${newsNote(text)}${usageNote(text)}`;
     const prev = chat.slice(0, -1).filter((m) => m.role === 'user').at(-1)?.content || '';
     const effort = thinkLevel(text);
     const makeSystem = (budget) => SYSTEM + pendNote + caps + (spoken ? '\n\n# Respuesta hablada\nEsta respuesta se va a leer en voz alta. Escribe "respuesta" como hablaría una persona: frases cortas y naturales, sin listas, viñetas, negritas, emojis ni símbolos. Casi siempre bastan 1 a 3 frases; alárgate solo si el tema lo pide o te lo piden.' : '') + '\n\n# Datos del usuario\n' + buildContext(text, budget, { recent: prev });
-    let system = makeSystem(PROVIDERS[cfg.provider].budget);
+    let system = makeSystem; // se arma según lo que admita la IA que responda
     const history = chatHistory(chat);
     // Si la pregunta no cabe en el límite del proveedor, se intenta con menos datos y sin pensar de más
     const ask = async (messages) => {
@@ -636,13 +636,13 @@ export function render(el) {
     el.onclick = (e) => { if (e.target.closest('[data-goset]')) { window.go('ajustes'); setTimeout(() => document.querySelector('[data-aicard]')?.scrollIntoView({ behavior: 'smooth' }), 150); } };
     return;
   }
-  el.innerHTML = `<div class="page-head"><div><div class="sub">${esc(PROVIDERS[cfg.provider].name)} · conoce tus materias, tareas, agenda, dieta, gimnasio y negocio</div><h1>Asistente</h1></div>
+  el.innerHTML = `<div class="page-head"><div><div class="sub">${esc(isAuto(cfg) ? 'La IA más inteligente disponible' : PROVIDERS[cfg.provider].name)} · conoce tus materias, tareas, agenda, dieta, gimnasio y negocio</div><h1>Asistente</h1></div>
     <div class="head-actions"><button class="btn ghost sm" data-vmode title="Cuándo leer las respuestas en voz alta">${icon(voiceMode === 'apagada' ? 'volume-off' : 'volume', 15)} ${VOICE_MODES[voiceMode]}</button><button class="btn ghost sm" data-clear>${icon('trash', 15)} Borrar chat</button></div></div>
     <div class="card chatcard">
       <div class="msgs" data-msgs></div>
       <div class="chips" data-sugg>${SUGGEST.map((s) => `<button class="chip" data-s="${esc(s)}">${esc(s)}</button>`).join('')}</div>
       <form class="chatbar" data-form><button type="button" class="btn icon mic ${micState}" data-mic aria-label="Hablar">${icon('microphone', 20)}</button><button type="button" class="btn icon" data-photo aria-label="Leer una foto" title="Leer una foto: horario, factura, tablero…">${icon('camera', 20)}</button><textarea data-in rows="1" placeholder="Escribe o toca el micrófono para hablar"></textarea><button class="btn primary icon" data-send aria-label="Enviar">${icon('send', 18)}</button></form>
-      <p class="tiny faint">Lo que preguntes se envía a ${esc(PROVIDERS[cfg.provider].name)} junto con un resumen de tus datos para poder responder. Revisa las acciones antes de agregarlas.</p>
+      <p class="tiny faint">Lo que preguntes se envía a ${esc(isAuto(cfg) ? ['gemini', 'groq'].filter((k) => cfg.keys[k]).map((k) => PROVIDERS[k].name).join(' o ') : PROVIDERS[cfg.provider].name)} junto con un resumen de tus datos para poder responder. Revisa las acciones antes de agregarlas.</p>
     </div>`;
   draw(el);
   const input = el.querySelector('[data-in]');

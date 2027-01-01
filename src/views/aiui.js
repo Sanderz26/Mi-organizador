@@ -1,8 +1,9 @@
 // Ajustes del asistente: proveedor, clave y modelo (se guardan solo en este dispositivo)
 import { icon } from '../icons.js';
 import { esc, toast, norm, confirmModal } from '../util.js';
-import { PROVIDERS, aiConfig, localAiConfig, saveAiConfig, setAiShared, listModels, rankModels, complete } from '../ai.js';
+import { PROVIDERS, aiConfig, localAiConfig, saveAiConfig, setAiShared, listModels, rankModels, complete, smartOrder, orderText } from '../ai.js';
 import { commit, state } from '../store.js';
+import { usageRows, claudeSpend, part, fullName, usd, fullText, resetUsage } from '../aiuse.js';
 import { addMemory, MAX_MEMORIES } from '../memory.js';
 import { googleSignIn, googleAccount, googleAvailable } from '../google.js';
 import { gmailReady } from '../gmail.js';
@@ -49,6 +50,19 @@ function memListHtml(q) {
     <div class="split tiny muted" style="margin-top:6px"><span>${all.length} de ${MAX_MEMORIES} · ${all.filter((m) => m.pinned).length} fijadas</span><button class="btn ghost sm danger" data-memclear>Borrar todo</button></div>`;
 }
 
+/** Uso de cada IA en el día */
+export function usageHtml() {
+  const l = usageRows(), c = claudeSpend(), n = (x) => x.toLocaleString('es-CO');
+  const rows = l.map((r) => {
+    const p = part(r), col = p >= 1 ? 'var(--bad)' : p >= 0.8 ? 'var(--warn)' : 'var(--accent)';
+    return `<div class="use-row"><div class="use-h"><b>${esc(fullName(r))}</b><span>${n(r.req)}${r.reqMax ? ` de ${n(r.reqMax)}` : ''} ${(r.reqMax || r.req) === 1 ? (r.kind === 'dictado' ? 'dictado' : 'mensaje') : r.kind === 'dictado' ? 'dictados' : 'mensajes'}</span></div>
+      ${r.reqMax || r.tokMax || r.full ? `<div class="bar"><i style="width:${Math.round(p * 100)}%;--c:${col}"></i></div>` : ''}
+      <div class="tiny muted">${[r.tok ? `${n(r.tok)}${r.tokMax ? ` de ${n(r.tokMax)}` : ''} tokens` : '', r.fails ? `${n(r.fails)} ${r.fails === 1 ? 'intento fallido' : 'intentos fallidos'}` : '', r.account ? (r.tok && !r.tokAll ? 'mensajes de toda tu cuenta, tokens de este dispositivo' : 'de toda tu cuenta') : 'contado en este dispositivo', !r.reqMax && r.kind === 'gemini' ? 'el tope se sabrá cuando lo alcances' : ''].filter(Boolean).join(' · ')}</div>
+      ${r.full ? `<div class="small" style="color:var(--bad)">${esc(fullText(r))}</div>` : ''}</div>`;
+  }).join('');
+  return `${rows || '<p class="small muted">Todavía no hay uso hoy. Habla con Aries y aquí verás cuánto llevas.</p>'}
+    ${c.n ? `<div class="use-row"><div class="use-h"><b>Gasto en Claude este mes</b><span>${esc(usd(c.v))}</span></div><div class="tiny muted">${n(c.n)} ${c.n === 1 ? 'mensaje' : 'mensajes'} · calculado en este dispositivo${c.sin ? ` · ${n(c.sin)} sin precio conocido` : ''}. El valor exacto está en la Consola de Claude.</div></div>` : ''}`;
+}
 export function aiCardHtml() {
   const c = aiConfig();
   const p = c.provider;
@@ -58,13 +72,18 @@ export function aiCardHtml() {
   const pe = voicePrefs().engine;
   const eng = pe === 'azure' || (pe !== 'sistema' && az.key) ? 'azure' : 'sistema';
   const used = usage();
+  const both = c.keys.groq && c.keys.gemini;
   return `<div class="card" data-aicard><div class="card-head"><h2>${icon('sparkles', 18)} Asistente de IA</h2>${key ? '<span class="pill ok">Configurado</span>' : ''}</div>
     <div class="form-grid">
+      <div class="full field"><label class="checkline"><input type="checkbox" data-aiauto ${c.auto ? 'checked' : ''}> Usar siempre la IA más inteligente que tenga cupo</label><div class="hint" data-aiorder>${both || !c.auto ? '' : `Para que tenga de dónde escoger, guarda aquí también la clave de ${c.keys.groq ? 'Google Gemini' : 'Groq'}.`}</div></div>
       <div class="field"><label>Proveedor</label><select data-aiprov>${Object.entries(PROVIDERS).map(([k, v]) => `<option value="${k}" ${k === p ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select><div class="hint">${esc(PROVIDERS[p].note)}</div></div>
       <div class="field"><label>Clave de la API</label><input type="password" data-aikey value="${esc(key)}" placeholder="Pega aquí tu clave" autocomplete="off"><div class="hint"><a href="${PROVIDERS[p].keyUrl}" target="_blank" rel="noopener">Obtener una clave de ${esc(PROVIDERS[p].name)}</a></div></div>
       <div class="field full"><label>Modelo</label><select data-aimodel><option value="${esc(model)}">${esc(model)}</option></select><div class="hint">Toca "Probar" para ver los modelos disponibles con tu clave.</div></div>
       <div class="full field"><label class="checkline"><input type="checkbox" data-aishare ${c.shared ? 'checked' : ''}> Usar esta clave en mis otros dispositivos</label><div class="hint">Se guarda en tu copia sincronizada de Google Drive. Así no tienes que pegarla en cada dispositivo.</div></div>
       <div class="full split"><button class="btn primary sm" data-aitest>${icon('check', 15)} Probar y guardar</button>${key ? `<button class="btn ghost sm danger" data-aidel>Quitar clave</button>` : ''}<span class="small muted" data-aimsg></span></div>
+      <div class="full" style="margin-top:6px"><h3 style="display:flex;align-items:center;gap:8px">${icon('chart-line', 16)} Uso de la IA</h3><div class="hint">Groq: últimas 24 horas. Gemini: desde la medianoche del Pacífico, cuando Google reinicia el cupo.</div></div>
+      <div class="full" data-aiuse>${usageHtml()}</div>
+      <div class="full split"><button class="btn ghost sm" data-aiuseclear>Poner el contador en cero</button></div>
       <div class="full" style="margin-top:6px"><h3 style="display:flex;align-items:center;gap:8px">${icon("volume", 16)} Voz de las respuestas</h3></div>
       <div class="full field"><label>Tipo de voz</label><select data-engine>
         <option value="sistema" ${eng === 'sistema' ? 'selected' : ''}>Voz del dispositivo (gratis, funciona sin internet)</option>
@@ -269,6 +288,12 @@ export function bindAiCard(el, rerender) {
     commit();
     toast(e.target.checked ? 'La clave llegará a tus otros dispositivos al sincronizar' : 'La clave ya no se comparte');
   });
+  const redraw = () => { const b = q('[data-aiuse]'); if (b?.isConnected) b.innerHTML = usageHtml(); else window.removeEventListener('uso-ia', redraw); };
+  window.addEventListener('uso-ia', redraw);
+  q('[data-aiuseclear]').addEventListener('click', () => { resetUsage(); redraw(); toast('Contador en cero. El cupo de tu cuenta no cambia'); });
+  const showOrder = async () => { const c = aiConfig(); if (!c.auto || !(c.keys.groq && c.keys.gemini)) return; const t = orderText(await smartOrder(c).catch(() => [])); const b = q('[data-aiorder]'); if (t && b?.isConnected) b.textContent = `Orden: ${t}. Si uno se agota o está saturado, responde el siguiente.`; };
+  showOrder();
+  q('[data-aiauto]').addEventListener('change', (e) => { const c = localAiConfig(); c.auto = e.target.checked; saveAiConfig(c); rerender(); });
   q('[data-aitest]').addEventListener('click', async () => {
     const c = { ...localAiConfig(), provider: aiConfig().provider };
     const key = q('[data-aikey]').value.trim();
@@ -280,14 +305,18 @@ export function bindAiCard(el, rerender) {
       c.keys[c.provider] = key;
       c.models[c.provider] = pickModel(c.provider, list);
       c.lists[c.provider] = list;
+      if (c.provider === 'gemini') c.listAt = Date.now();
       saveAiConfig(c);
-      msg.textContent = 'Clave válida. Probando una respuesta…';
+      const fill = (cur) => { q('[data-aimodel]').innerHTML = list.map((m) => `<option value="${esc(m)}" ${m === cur ? 'selected' : ''}>${esc(m)}</option>`).join(''); };
+      fill(c.models[c.provider]);
+      msg.textContent = 'Clave válida y guardada. Probando una respuesta…';
       // Prueba real: si el primer modelo no responde, complete() busca otro y lo guarda
-      await complete({ system: 'Responde solo JSON: {"ok": true}', messages: [{ role: 'user', content: 'ping' }], maxTokens: 20 });
+      await complete({ solo: true, system: 'Responde solo JSON: {"ok": true}', messages: [{ role: 'user', content: 'ping' }], maxTokens: 20 });
       const chosen = aiConfig().models[c.provider];
       if (q('[data-aishare]').checked) { setAiShared(true); commit(); }
-      q('[data-aimodel]').innerHTML = list.map((m) => `<option value="${esc(m)}" ${m === chosen ? 'selected' : ''}>${esc(m)}</option>`).join('');
+      fill(chosen);
       msg.textContent = `Funciona con ${chosen}.`;
+      showOrder();
       sound('complete');
       toast('Asistente listo', { icon: 'sparkles' });
     } catch (e) { msg.textContent = e.message; sound('error'); }

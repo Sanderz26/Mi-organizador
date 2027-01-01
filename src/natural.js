@@ -37,7 +37,7 @@ export async function natural(asked, facts, recent = [], ms = 3500) {
   try {
     const before = recent.filter((m) => !m.error).slice(-4).map((m) => `${m.role === 'user' ? 'Él' : 'Tú'}: ${String(m.content).slice(0, 200)}`).join('\n');
     const out = await Promise.race([
-      complete({ system: STYLE, json: false, maxTokens: 250, temperature: 0.9, messages: [{ role: 'user', content: `${before ? `Venían hablando:\n${before}\n\n` : ''}Él dijo: ${asked}\nResultado: ${facts}` }] }),
+      complete({ light: true, system: STYLE, json: false, maxTokens: 250, temperature: 0.9, messages: [{ role: 'user', content: `${before ? `Venían hablando:\n${before}\n\n` : ''}Él dijo: ${asked}\nResultado: ${facts}` }] }),
       new Promise((_, no) => { timer = setTimeout(() => no(new Error('tarde')), ms); }),
     ]);
     const t = String(out || '').trim().replace(/^["“]|["”]$/g, '').replace(/\*\*/g, '').replace(/\s+/g, ' ');

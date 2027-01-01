@@ -390,3 +390,9 @@ input[type="range"] { accent-color: var(--accent); width: 100%; }
 .mat-h { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
 .mat-h .pill { flex: none; }
 @media (max-width: 560px) { .mat-find { grid-template-columns: 1fr; } }
+
+/* Uso de la IA */
+.use-row { padding: 9px 0; border-top: 1px solid var(--line); }
+.use-row:first-child { border-top: 0; }
+.use-h { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 14px; }
+.use-row .bar { margin: 7px 0 5px; }
