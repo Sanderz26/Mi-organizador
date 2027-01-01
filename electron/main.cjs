@@ -165,9 +165,11 @@ ipcMain.handle('http', async (_e, method, url, body) => {
   try {
     if (!/^https:\/\//.test(url)) return { error: 'URL no válida' };
     const r = await net.fetch(url, { method, body: body || undefined, headers: body ? { 'Content-Type': 'text/plain;charset=utf-8' } : undefined, redirect: 'follow' });
-    return { status: r.status, text: await r.text() };
+    return { status: r.status, headers: quota(r), text: await r.text() };
   } catch (e) { return { error: String(e?.message || e) }; }
 });
+// Solo las cabeceras de cupo de la IA
+const quota = (r) => Object.fromEntries([...r.headers].filter(([k]) => /^(x-ratelimit-|retry-after$)/i.test(k)).map(([k, v]) => [k.toLowerCase(), v]));
 ipcMain.handle('multipart', async (_e, { url, headers, fields, file }) => {
   try {
     if (!/^https:\/\//.test(url)) return { error: 'URL no válida' };
@@ -178,7 +180,7 @@ ipcMain.handle('multipart', async (_e, { url, headers, fields, file }) => {
     parts.push(Buffer.from(file.b64, 'base64'));
     parts.push(Buffer.from(`\r\n--${B}--\r\n`));
     const r = await net.fetch(url, { method: 'POST', headers: { ...headers, 'Content-Type': `multipart/form-data; boundary=${B}` }, body: Buffer.concat(parts) });
-    return { status: r.status, text: await r.text() };
+    return { status: r.status, headers: quota(r), text: await r.text() };
   } catch (e) { return { error: String(e?.message || e) }; }
 });
 // http:// solo hacia la red de la casa (la impresora 3D); todo lo demás debe ser https://
@@ -188,7 +190,7 @@ ipcMain.handle('request', async (_e, { method, url, headers, body, binary, timeo
     if (!/^https:\/\//.test(url) && !LAN_HTTP.test(url)) return { error: 'URL no válida' };
     const r = await net.fetch(url, { method, headers, body: body ?? undefined, redirect: 'follow', signal: timeout ? AbortSignal.timeout(timeout) : undefined });
     if (binary) return { status: r.status, b64: Buffer.from(await r.arrayBuffer()).toString('base64') };
-    return { status: r.status, text: await r.text() };
+    return { status: r.status, headers: quota(r), text: await r.text() };
   } catch (e) { return { error: String(e?.message || e) }; }
 });
 // Inicio de sesión con Google: abre el navegador y recibe la respuesta en un puerto local

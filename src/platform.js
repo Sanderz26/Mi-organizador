@@ -176,6 +176,8 @@ async function httpRaw(method, url, body) {
  * Petición HTTP general. body es texto; con binary:true la respuesta llega en base64.
  * Devuelve { status, text } o { status, b64 }.
  */
+// Cabeceras de cupo (x-ratelimit-*), en minúsculas
+const quota = (h) => Object.fromEntries((h instanceof Headers ? [...h] : Object.entries(h || {})).filter(([k]) => /^(x-ratelimit-|retry-after$)/i.test(k)).map(([k, v]) => [k.toLowerCase(), String(v)]));
 export async function httpRequest({ method = 'GET', url, headers = {}, body = null, binary = false, timeout = 0 }) {
   if (isWindows) {
     const r = await native.request({ method, url, headers, body, binary, timeout });
@@ -184,7 +186,7 @@ export async function httpRequest({ method = 'GET', url, headers = {}, body = nu
   }
   if (isAndroid) {
     const r = await CapacitorHttp.request({ method, url, headers, data: body ?? undefined, responseType: binary ? 'arraybuffer' : 'text', connectTimeout: timeout || 30000, readTimeout: timeout || 120000 });
-    return binary ? { status: r.status, b64: String(r.data || '').replace(/\s+/g, '') } : { status: r.status, text: typeof r.data === 'string' ? r.data : JSON.stringify(r.data) };
+    return binary ? { status: r.status, b64: String(r.data || '').replace(/\s+/g, '') } : { status: r.status, headers: quota(r.headers), text: typeof r.data === 'string' ? r.data : JSON.stringify(r.data) };
   }
   const r = await fetch(url, { method, headers, body: body ?? undefined, signal: timeout ? AbortSignal.timeout(timeout) : undefined });
   if (binary) {
@@ -193,7 +195,7 @@ export async function httpRequest({ method = 'GET', url, headers = {}, body = nu
     for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
     return { status: r.status, b64: btoa(s) };
   }
-  return { status: r.status, text: await r.text() };
+  return { status: r.status, headers: quota(r.headers), text: await r.text() };
 }
 
 /** Envío de un archivo con formulario multipart (para transcribir audio) */
@@ -206,14 +208,14 @@ export async function httpMultipart({ url, headers = {}, fields = {}, file }) {
   if (isAndroid) {
     const data = [{ key: file.field, value: file.b64, type: 'base64File', contentType: file.mime, fileName: file.name }, ...Object.entries(fields).map(([key, value]) => ({ key, value: String(value), type: 'string' }))];
     const r = await CapacitorHttp.request({ method: 'POST', url, headers, data, dataType: 'formData', responseType: 'text', connectTimeout: 30000, readTimeout: 120000 });
-    return { status: r.status, text: typeof r.data === 'string' ? r.data : JSON.stringify(r.data) };
+    return { status: r.status, headers: quota(r.headers), text: typeof r.data === 'string' ? r.data : JSON.stringify(r.data) };
   }
   const fd = new FormData();
   const bin = Uint8Array.from(atob(file.b64), (c) => c.charCodeAt(0));
   fd.append(file.field, new Blob([bin], { type: file.mime }), file.name);
   for (const [k, v] of Object.entries(fields)) fd.append(k, String(v));
   const r = await fetch(url, { method: 'POST', headers, body: fd });
-  return { status: r.status, text: await r.text() };
+  return { status: r.status, headers: quota(r.headers), text: await r.text() };
 }
 
 export async function attachmentExists(meta) {

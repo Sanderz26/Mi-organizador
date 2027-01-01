@@ -1,6 +1,7 @@
 // Asistente de IA: proveedores (Groq, Gemini, Claude), contexto de la app y acciones
 import { state } from './store.js';
 import { httpRequest } from './platform.js';
+import { track } from './aiuse.js';
 
 export const PROVIDERS = {
   groq: { name: 'Groq', note: 'Gratis con límites diarios · muy rápido', keyUrl: 'https://console.groq.com/keys', model: 'openai/gpt-oss-120b', budget: 8000 },
@@ -51,8 +52,10 @@ function fail(status, text, provider) {
   else if (status === 400 && /credit|balance/i.test(msg)) e = new Error('No tienes saldo en la Claude Console.');
   else if (status === 401 || status === 403 || /api key|API_KEY_INVALID|invalid x-api-key|authentication/i.test(msg)) e = new Error('La clave no es válida. Revísala en Ajustes → Asistente.' + detail);
   else if (status === 429) e = new Error((provider === 'claude' ? 'Llegaste a un límite de uso o se acabó tu saldo en la Consola.' : 'Llegaste al límite del plan gratis por ahora. Espera un minuto o cambia de proveedor.') + detail);
+  else if (status >= 500) e = new Error('El proveedor está saturado en este momento. No es tu clave: inténtalo de nuevo en un rato.' + detail);
   else e = new Error(`El proveedor respondió con un error (${status})` + detail);
   e.modelIssue = modelIssue;
+  e.busy = status >= 500;
   e.limit = status === 429 && !modelIssue;
   e.tooBig = status === 413 || /too large|reduce your message|request too large/i.test(msg);
   return e;
@@ -115,6 +118,15 @@ async function completeModel(opts) {
   try {
     return await completeWith({ ...opts, cfg }, first);
   } catch (e) {
+    // Modelo saturado o sin cupo: responde otro del mismo proveedor solo por esta vez, sin cambiar el elegido
+    if (e.busy || (e.limit && cfg.provider === 'gemini')) {
+      let alt = cfg.provider === 'claude' ? [] : cfg.lists[cfg.provider] || [];
+      if (!alt.length && cfg.provider !== 'claude') alt = await listModels(cfg.provider, cfg.keys[cfg.provider]).catch(() => []);
+      alt = rankModels(cfg.provider, alt).filter((x) => x !== first && (cfg.provider !== 'gemini' || /flash/.test(x))).slice(0, 4);
+      for (const m of alt) { try { return await completeWith({ ...opts, cfg }, m); } catch (e2) { if (!e2.busy && !e2.limit && !e2.modelIssue) throw e2; } }
+      if (e.busy) { await new Promise((r) => setTimeout(r, 2500)); return completeWith({ ...opts, cfg }, first); }
+      throw e;
+    }
     if (!e.modelIssue) throw e;
     let list = cfg.lists[cfg.provider] || [];
     if (!list.length) { try { list = await listModels(cfg.provider, cfg.keys[cfg.provider]); } catch { throw e; } }
@@ -166,6 +178,7 @@ async function completeWith({ system, messages, json = true, maxTokens = 1800, t
     const post = (b) => httpRequest({ method: 'POST', url: 'https://api.groq.com/openai/v1/chat/completions', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
     let r = await post({ ...body, ...extra });
     if (r.status === 400 && Object.keys(extra).length && !/model/i.test(r.text)) r = await post(body);
+    track('groq', model, r);
     if (r.status !== 200) throw fail(r.status, r.text, 'groq');
     return JSON.parse(r.text).choices?.[0]?.message?.content || '';
   }
@@ -176,6 +189,7 @@ async function completeWith({ system, messages, json = true, maxTokens = 1800, t
       generationConfig: { temperature, maxOutputTokens: maxTokens * 2, ...(json ? { responseMimeType: 'application/json' } : {}) },
     };
     const r = await httpRequest({ method: 'POST', url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    track('gemini', model, r);
     if (r.status !== 200) throw fail(r.status, r.text, 'gemini');
     const j = JSON.parse(r.text);
     return (j.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
@@ -185,6 +199,7 @@ async function completeWith({ system, messages, json = true, maxTokens = 1800, t
     headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json', 'anthropic-dangerous-direct-browser-access': 'true' },
     body: JSON.stringify({ model, max_tokens: maxTokens + 2000, system, messages: messages.map(claudeMsg) }),
   });
+  track('claude', model, r);
   if (r.status !== 200) throw fail(r.status, r.text, 'claude');
   return (JSON.parse(r.text).content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
 }

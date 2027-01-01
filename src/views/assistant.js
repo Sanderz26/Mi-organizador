@@ -24,6 +24,7 @@ import { holoSupported, holoState } from '../holo.js';
 import { natural, vary } from '../natural.js';
 import { materialBrief, lookupMaterials, newsNote, markTold, addNews, refreshNews } from '../materials.js';
 import { openMaterials } from './materials.js';
+import { usageNote } from '../aiuse.js';
 import { holoTalk, holoAsking, holoFocus, holoFromAI, holoTable, holoBrief, findPieces, noteMention } from '../holodata.js';
 import { openOral, oralDialog } from './oral.js';
 import { pickPhoto, shrink, readPhoto } from '../photo.js';
@@ -377,7 +378,7 @@ async function sendOne(el, text, { byVoice = false } = {}) {
     const holo = holoSupported() ? await holoState() : null;
     const recentText = chat.slice(-5).map((m) => String(m.content)).join(' ');
     const model3d = holo ? await holoBrief(holo, text, recentText) : '';
-    const caps = `\n\n# Este dispositivo\nGmail conectado: ${gmailReady() ? 'sí' : 'no'}. Puede abrir apps y documentos: ${docsSupported() ? 'sí' : 'no (solo en la app instalada)'}.${holo ? '' : holoSupported() ? ' La Pantalla Holográfica está cerrada (se abre con holograma, orden iniciar).' : ' El holograma solo se maneja desde el PC.'}${model3d}${materialBrief(text, chat.slice(-5, -1).map((m) => String(m.content)).join(' '), holo ? holoFocus(holo) : '')}${newsNote(text)}`;
+    const caps = `\n\n# Este dispositivo\nGmail conectado: ${gmailReady() ? 'sí' : 'no'}. Puede abrir apps y documentos: ${docsSupported() ? 'sí' : 'no (solo en la app instalada)'}.${holo ? '' : holoSupported() ? ' La Pantalla Holográfica está cerrada (se abre con holograma, orden iniciar).' : ' El holograma solo se maneja desde el PC.'}${model3d}${materialBrief(text, chat.slice(-5, -1).map((m) => String(m.content)).join(' '), holo ? holoFocus(holo) : '')}${newsNote(text)}${usageNote(text)}`;
     const prev = chat.slice(0, -1).filter((m) => m.role === 'user').at(-1)?.content || '';
     const effort = thinkLevel(text);
     const makeSystem = (budget) => SYSTEM + pendNote + caps + (spoken ? '\n\n# Respuesta hablada\nEsta respuesta se va a leer en voz alta. Escribe "respuesta" como hablaría una persona: frases cortas y naturales, sin listas, viñetas, negritas, emojis ni símbolos. Casi siempre bastan 1 a 3 frases; alárgate solo si el tema lo pide o te lo piden.' : '') + '\n\n# Datos del usuario\n' + buildContext(text, budget, { recent: prev });

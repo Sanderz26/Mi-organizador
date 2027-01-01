@@ -1,5 +1,6 @@
 // Voz: dictado (Android nativo o Whisper de Groq) y lectura en voz alta (voz del sistema)
 import { SpeechRecognition } from '@capacitor-community/speech-recognition';
+import { track } from './aiuse.js';
 import { TextToSpeech } from '@capacitor-community/text-to-speech';
 import { isAndroid, httpMultipart } from './platform.js';
 import { aiConfig } from './ai.js';
@@ -35,6 +36,7 @@ export async function transcribeB64(b64) {
     fields: { model: 'whisper-large-v3-turbo', language: 'es', response_format: 'json', temperature: 0 },
     file: { field: 'file', name: 'voz.wav', mime: 'audio/wav', b64 },
   });
+  track('dictado', 'whisper-large-v3-turbo', r);
   if (r.status !== 200) throw new Error('No se pudo transcribir el audio (' + r.status + ').');
   return (JSON.parse(r.text).text || '').trim();
 }
@@ -49,6 +51,7 @@ async function transcribe(blob) {
     fields: { model: 'whisper-large-v3-turbo', language: 'es', response_format: 'json', temperature: 0 },
     file: { field: 'file', name: `voz.${ext}`, mime: mime.split(';')[0], b64: await blobToB64(blob) },
   });
+  track('dictado', 'whisper-large-v3-turbo', r);
   if (r.status === 401) throw new Error('La clave de Groq no es válida.');
   if (r.status === 429) throw new Error('Llegaste al límite gratis de dictado por ahora. Espera un minuto.');
   if (r.status !== 200) throw new Error('No se pudo transcribir el audio (' + r.status + ').');
