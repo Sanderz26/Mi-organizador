@@ -254,11 +254,15 @@ async function completeWith({ system, messages, json = true, maxTokens = 1800, t
     if (!out.trim()) { const e = new Error('Gemini no devolvió respuesta. Inténtalo de nuevo.'); e.busy = true; throw e; }
     return out;
   }
-  const r = await httpRequest({
+  const post = (b) => httpRequest({
     method: 'POST', url: 'https://api.anthropic.com/v1/messages',
     headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json', 'anthropic-dangerous-direct-browser-access': 'true' },
-    body: JSON.stringify({ model, max_tokens: maxTokens + 2000, system, messages: messages.map(claudeMsg) }),
+    body: JSON.stringify(b),
   });
+  const body = { model, max_tokens: maxTokens + 4000, system, messages: messages.map(claudeMsg) };
+  // Piensa poco en lo normal (responde antes y gasta menos) y más en lo difícil
+  let r = await post({ ...body, output_config: { effort: effort ? 'medium' : 'low' } });
+  if (r.status === 400 && /effort|output_config/i.test(r.text)) r = await post(body); // modelos viejos
   track('claude', model, r);
   if (r.status !== 200) throw fail(r.status, r.text, 'claude');
   return (JSON.parse(r.text).content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
