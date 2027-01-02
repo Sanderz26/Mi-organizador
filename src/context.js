@@ -23,7 +23,7 @@ const AREAS = {
 const wordsOf = (t) => norm(t).split(/[^a-z0-9ñ]+/).filter((w) => w.length > 3);
 
 /** Materias que se nombran en el texto */
-function subjectsIn(text) {
+export function subjectsIn(text) {
   const t = norm(text);
   const subs = activeSubjects();
   const full = subs.filter((s) => s.name && t.includes(norm(s.name)));
@@ -140,7 +140,7 @@ export function matchNotes(question, named = subjectsIn(question)) {
   }).filter((x) => x.sc > 0).sort((a, b) => b.sc - a.sc);
 }
 /** Del apunte se manda el pedazo que habla de la pregunta, no solo el comienzo */
-function excerpt(body, question, room) {
+export function excerpt(body, question, room) {
   const text = String(body || '');
   if (text.length <= room) return text;
   const w = wordsOf(question);
@@ -194,7 +194,7 @@ export function buildContext(question = '', budget = 9000, { recent = '' } = {})
   if (!has('gimnasio')) rest.push(`Entrenos esta semana: ${gw.thisWeek} de ${gw.goal}`);
   if (!has('negocio')) rest.push(`Pedidos abiertos: ${state.sales.filter((x) => x.status !== 'pagado').length}`);
   if (!has('alarmas')) rest.push(`Alarmas activas: ${state.alarms.filter((a) => a.enabled !== false).length}`);
-  rest.push(`Apuntes: ${state.notes.slice(-15).map((n) => `"${n.title}"`).join(', ') || 'ninguno'}`);
+  rest.push(`Apuntes: ${state.notes.slice(-40).map((n) => `"${n.title}"`).join(', ') || 'ninguno'}`);
   const tail = `## Resto de la app (resumen)\n${rest.join('. ')}.`;
 
   let text = head.join('\n');

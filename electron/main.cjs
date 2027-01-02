@@ -438,3 +438,24 @@ ipcMain.on('bubble:dragEnd', () => {
 });
 // ¿La ventana principal está al frente? (si no, Aries usa la carita chiquita)
 ipcMain.handle('window:focused', () => !!win && win.isVisible() && !win.isMinimized() && win.isFocused());
+
+// ---------- Aries: ver la pantalla (una captura, solo cuando se lo pides; no se guarda) ----------
+ipcMain.handle('screen:grab', async (_e, { hideSelf = false } = {}) => {
+  const { desktopCapturer, screen } = require('electron');
+  // La carita, y esta ventana si estás en el chat, no salen en la captura: se ve lo que hay detrás
+  const veil = [bubbleWin, hideSelf ? win : null].filter((w) => w && !w.isDestroyed() && w.isVisible());
+  const d = hideSelf && win && !win.isDestroyed() ? screen.getDisplayMatching(win.getBounds()) : screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  try {
+    for (const w of veil) w.setContentProtection(true);
+    if (veil.length) await new Promise((r) => setTimeout(r, 200));
+    const k = Math.min(1, 1920 / (Math.max(d.size.width, d.size.height) * d.scaleFactor)) * d.scaleFactor;
+    const list = await Promise.race([
+      desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: Math.round(d.size.width * k), height: Math.round(d.size.height * k) } }),
+      new Promise((_, no) => setTimeout(() => no(new Error('tarde')), 8000)),
+    ]);
+    const src = list.find((x) => String(x.display_id) === String(d.id)) || list[0];
+    if (!src || src.thumbnail.isEmpty()) return { error: 'Windows no me dejó ver la pantalla.' };
+    return { b64: src.thumbnail.toJPEG(82).toString('base64') };
+  } catch { return { error: 'No pude ver la pantalla. Inténtalo otra vez.' }; }
+  finally { for (const w of veil) if (!w.isDestroyed()) w.setContentProtection(false); }
+});

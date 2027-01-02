@@ -1,4 +1,5 @@
 // Punto de entrada: estructura, navegación y arranque
+import { rememberView } from './screen.js';
 import { state, loadState, onChange, flush, flushSync, applySettings, isWriteBlocked } from './store.js';
 import { icon } from './icons.js';
 import { esc, hasModal, fmtSec, openModal } from './util.js';
@@ -53,6 +54,7 @@ const BOTTOM = ['inicio', 'calendario', 'tareas', 'estudio'];
 const app = document.getElementById('app');
 let current = null;
 
+const parseRoute = (c) => Object.keys(ROUTES).find((r) => c.startsWith(r));
 function parseHash() {
   const raw = decodeURIComponent(location.hash.slice(1));
   const [route, ...rest] = raw.split('/');
@@ -142,6 +144,9 @@ function render() {
   const { route, params } = parseHash();
   const main = document.getElementById('main');
   const keepScroll = current === route + params.join('/') ? main.scrollTop : 0;
+  // Lo que estaba viendo antes de abrir el asistente, por si pregunta por eso
+  const was = current && parseRoute(current);
+  if (route === 'asistente' && was && was !== 'asistente') rememberView(ROUTES[was].label);
   current = route + params.join('/');
   app.querySelectorAll('[data-route]').forEach((el) => el.classList.toggle('active', el.dataset.route === route));
   app.querySelector('.fab')?.classList.toggle('hidden', route === 'asistente');

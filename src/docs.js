@@ -65,6 +65,7 @@ export async function openDoc(d) {
   if (err) throw new Error(err);
 }
 
+export const docBytes = (d) => bytesOf(d);
 async function bytesOf(d) {
   let b64;
   if (d.src === 'app') b64 = await readAttachmentB64(d.meta);

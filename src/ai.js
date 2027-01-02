@@ -218,9 +218,11 @@ export async function completeVision(opts) {
   } catch (e) { if (e.modelIssue) throw new Error('Tu proveedor de IA no tiene disponible un modelo que entienda fotos con esta clave.'); throw e; } finally { clearTimeout(t); }
 }
 
-async function completeWith({ system, messages, json = true, maxTokens = 1800, temperature = 0.3, cfg, effort = '', vision = false, timeout = 0 }, model) {
+async function completeWith({ system, messages, json = true, maxTokens = 1800, temperature = 0.3, cfg, effort = '', vision = false, timeout = 0, tight = false }, model) {
   // Cada proveedor admite una cantidad distinta de datos
-  if (typeof system === 'function') system = system(PROVIDERS[cfg.provider].budget);
+  const budget = PROVIDERS[cfg.provider].budget;
+  if (typeof system === 'function') system = system(budget);
+  messages = messages.map((m) => (typeof m.content === 'function' ? { ...m, content: m.content(tight ? 3500 : budget) } : m));
   const key = cfg.keys[cfg.provider];
   if (cfg.provider === 'groq') {
     // Los modelos que razonan gastan tokens pensando: se les da más margen y razonamiento corto
@@ -348,6 +350,8 @@ Consultas (la app las hace y te devuelve los resultados para que respondas):
 {"tipo":"buscar_documentos","nombre":"palabras del nombre"}
 {"tipo":"datos_holograma","pieza":"nombre, o vacío para todas"}  (solo si el dato de una pieza no aparece ya abajo en "Modelo 3D abierto")
 {"tipo":"buscar_material","consulta":"acero 4140, o lo que se va a fabricar","categoria":"metal|plástico|impresión 3D|madera|cerámica|caucho|compuesto|vidrio|construcción","resistencia_min":300,"densidad_max":3,"temperatura_min":100,"orden":"ligero|resistente|especifica|temperatura"}  (tabla de materiales con su fuente; en el PC incluye la biblioteca de SolidWorks; todos los campos son opcionales. Úsala antes de recomendar un material o dar sus propiedades si no están ya abajo en "Tabla de materiales")
+{"tipo":"leer_notas","nombre":"título, o vacío","materia":"materia, o vacío","consulta":"qué se busca"}  (trae los apuntes COMPLETOS, con lo que hay dentro de sus PDF, Word y fotos; todo vacío = todos. Úsala siempre que pregunte por el contenido de sus apuntes y abajo no esté completo)
+{"tipo":"ver_pantalla"}  (una captura de lo que él está viendo ahora. Úsala si dice "¿qué es esto?", "¿qué dice aquí?", "ayúdame con esto" y no se entiende a qué se refiere, o si pide que mires. Nunca por tu cuenta)
 {"tipo":"leer_documento","nombre":"palabras del nombre"}  (trae el texto del documento para leerlo o resumirlo)
 MATEMÁTICAS: nunca hagas cuentas de memoria, ni siquiera las fáciles. Si la respuesta necesita cualquier número calculado (sumas de calorías, precios, ganancias, porcentajes, promedios, conversiones, ejercicios de clase), usa primero "calcular" y responde con el resultado que te devuelva la app. Para ejercicios con varios pasos, puedes pedir varios "calcular" a la vez.
 Cuando leas un correo o documento en voz alta, léelo de forma natural: quién lo envía, el asunto y lo importante; si es largo, resúmelo y ofrece leerlo completo.

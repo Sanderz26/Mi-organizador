@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('native', {
   holo: (m) => ipcRenderer.invoke('holo', m),
   solidworksMaterials: () => ipcRenderer.invoke('solidworks:materials'),
   holoStart: () => ipcRenderer.invoke('holo:start'),
+  grabScreen: (o) => ipcRenderer.invoke('screen:grab', o || {}),
   windowFocused: () => ipcRenderer.invoke('window:focused'),
   bubbleShow: () => ipcRenderer.invoke('bubble:show'),
   bubbleHide: () => ipcRenderer.invoke('bubble:hide'),

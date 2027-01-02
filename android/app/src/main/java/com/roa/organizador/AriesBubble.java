@@ -40,6 +40,8 @@ public class AriesBubble {
 
     static boolean canShow(Context c) { return Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(c); }
     static boolean showing() { return current != null; }
+    /** Se esconde un instante para no salir en la captura */
+    static void veil(boolean on) { AriesBubble b = current; if (b != null) b.root.setAlpha(on ? 0f : 1f); }
 
     private int dp(float v) { return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, ctx.getResources().getDisplayMetrics()); }
 
