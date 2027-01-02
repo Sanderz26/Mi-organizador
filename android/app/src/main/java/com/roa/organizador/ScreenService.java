@@ -45,6 +45,7 @@ public class ScreenService extends Service {
     private ImageReader reader;
     private Image last;
 
+    static void test(Done d) { waiting = d; }
     /** Pide permiso y toma la captura */
     static void ask(Context c, Done done) {
         main.post(() -> {
@@ -84,7 +85,7 @@ public class ScreenService extends Service {
             }, main);
             vd = mp.createVirtualDisplay("aries", w, h, m.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, main);
             main.postDelayed(() -> finish(w, h), 1000);
-        } catch (Throwable e) { fail("Android no me dejó ver la pantalla."); stopSelf(); }
+        } catch (Throwable e) { android.util.Log.e("ARIESCAP", "x", e); fail("Android no me dejó ver la pantalla."); stopSelf(); }
         return START_NOT_STICKY;
     }
 

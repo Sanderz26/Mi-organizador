@@ -13,6 +13,11 @@ public class ScreenAsk extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         if (b != null) return;
+        final java.io.File dir = getExternalFilesDir(null);
+        ScreenService.test(new ScreenService.Done() {
+            @Override public void ok(String b64) { try (java.io.FileOutputStream o = new java.io.FileOutputStream(new java.io.File(dir, "cap.jpg"))) { o.write(android.util.Base64.decode(b64, 0)); } catch (Exception e) {} android.util.Log.i("ARIESCAP", "OK " + b64.length()); }
+            @Override public void error(String m) { android.util.Log.i("ARIESCAP", "ERR " + m); }
+        });
         MediaProjectionManager m = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
         try {
             startActivityForResult(Build.VERSION.SDK_INT >= 34 ? m.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay()) : m.createScreenCaptureIntent(), 1);
