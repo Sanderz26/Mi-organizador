@@ -194,6 +194,7 @@ export function bindAiCard(el, rerender) {
       ['notifications', 'Notificaciones', 'Para el aviso fijo y para abrir la app', 'notifications'],
       ['fullScreen', 'Notificaciones de pantalla completa', 'Prende la pantalla y abre la carita con la tableta bloqueada', 'fullScreen'],
       ['overlay', 'Mostrar sobre otras apps', 'Muestra la carita chiquita en una esquina cuando estás en otra app', 'overlay'],
+      ['screen', 'Ver la pantalla', 'Para decir "Aries, mira mi pantalla" en cualquier app. En la lista busca "Aries: ver la pantalla" y actívalo. Si sale "Configuración restringida", abre la información de la app Organizador, toca los tres puntos y elige "Permitir configuración restringida"', 'screen'],
       ['battery', 'Sin restricción de batería', 'Evita que Android apague a Aries', 'battery'],
     ];
     const paintPerms = async () => {

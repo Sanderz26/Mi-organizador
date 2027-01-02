@@ -346,6 +346,7 @@ public class AriesPlugin extends Plugin {
         PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
         o.put("battery", Build.VERSION.SDK_INT < 23 || pm.isIgnoringBatteryOptimizations(c.getPackageName()));
         o.put("exactAlarm", AlarmScheduler.canExact(c));
+        o.put("screen", ScreenService.instance != null);
         call.resolve(o);
     }
 
@@ -358,6 +359,9 @@ public class AriesPlugin extends Plugin {
         switch (which) {
             case "fullScreen":
                 i = Build.VERSION.SDK_INT >= 34 ? new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkg) : new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg);
+                break;
+            case "screen":
+                i = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
                 break;
             case "overlay":
                 i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkg);
@@ -377,6 +381,26 @@ public class AriesPlugin extends Plugin {
         try { getActivity().startActivity(i); }
         catch (Throwable e) { getActivity().startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)); }
         call.resolve();
+    }
+
+    /** Una captura de lo que hay en pantalla (solo cuando se lo piden a Aries) */
+    @PluginMethod
+    public void grabScreen(PluginCall call) {
+        ScreenService s = ScreenService.instance;
+        if (s == null) { call.reject("Para ver tu pantalla necesito un permiso. Abre la app, entra a Ajustes, Asistente de IA, y activa Ver la pantalla."); return; }
+        if (isLocked()) { call.reject("La tablet está bloqueada."); return; }
+        android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        h.post(() -> {
+            AriesBubble.veil(true);
+            h.postDelayed(() -> {
+                try {
+                    s.grab(new ScreenService.Done() {
+                        @Override public void ok(String b64) { h.post(() -> AriesBubble.veil(false)); JSObject o = new JSObject(); o.put("b64", b64); call.resolve(o); }
+                        @Override public void error(String msg) { h.post(() -> AriesBubble.veil(false)); call.reject(msg); }
+                    });
+                } catch (Throwable e) { AriesBubble.veil(false); call.reject("Android no me dejó ver la pantalla."); }
+            }, 120);
+        });
     }
 
     @PluginMethod

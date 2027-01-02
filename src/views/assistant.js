@@ -2,7 +2,7 @@
 import { state, commit, upsert, activeSubjects, subjectName, SUBJECT_COLORS } from '../store.js';
 import { icon } from '../icons.js';
 import { DAYS, esc, toast, todayKey, norm, weekKey, parseKey, fmtMoney } from '../util.js';
-import { isAuto, aiConfig, aiReady, complete, buildContext, thinkLevel, SYSTEM, parseJsonReply, PROVIDERS, claimsDone } from '../ai.js';
+import { isAuto, aiConfig, aiReady, complete, buildContext, thinkLevel, SYSTEM, completeVision, parseJsonReply, PROVIDERS, claimsDone } from '../ai.js';
 import { award, RULES } from '../xp.js';
 import { awardStudy } from '../timer.js';
 import { toggleTask } from './tasks.js';
@@ -29,6 +29,8 @@ import { holoTalk, holoAsking, holoFocus, holoFromAI, holoTable, holoBrief, find
 import { openOral, oralDialog } from './oral.js';
 import { pickPhoto, shrink, readPhoto } from '../photo.js';
 import { closeFace } from '../face.js';
+import { asksNotes, readNotes, fileText } from '../noteread.js';
+import { asksScreen, lookScreen, screenHelp, SCREEN_RULES } from '../screen.js';
 
 const LS = 'organizador-ia-chat';
 let chat = (() => { try { return JSON.parse(localStorage.getItem(LS) || '[]'); } catch { return []; } })();
@@ -223,7 +225,7 @@ function matchAlarm(a) {
 
 // ---------- Acciones inmediatas y consultas ----------
 const INSTANT = new Set(['ver_materiales', 'agregar_material', 'holograma', 'abrir_app', 'abrir', 'abrir_documento', 'examen_oral']);
-const LOOKUPS = new Set(['calcular', 'buscar_correos', 'buscar_documentos', 'leer_documento', 'datos_holograma', 'buscar_material']);
+const LOOKUPS = new Set(['calcular', 'buscar_correos', 'buscar_documentos', 'leer_documento', 'datos_holograma', 'buscar_material', 'leer_notas', 'ver_pantalla']);
 
 async function runInstant(a) {
   if (a.tipo === 'abrir_app') return `Abrí ${await openApp(a.app || '')}.`;
@@ -250,9 +252,12 @@ async function runInstant(a) {
 
 const mailDate = (d) => { const t = new Date(d); return isNaN(t) ? d : t.toLocaleString('es-CO', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }); };
 
+const readSay = (r) => (r.n ? `Leí ${r.n} ${r.n === 1 ? 'apunte' : 'apuntes'}${r.files ? ` y ${r.files} ${r.files === 1 ? 'archivo' : 'archivos'}` : ''}` : '');
 /** Hace una consulta (cuenta, correos o documentos) y devuelve el texto con el resultado para la IA */
 async function runLookup(a) {
   try {
+    if (a.tipo === 'leer_notas') { const r = await readNotes(a); return { content: r.content, did: readSay(r) }; }
+    if (a.tipo === 'ver_pantalla') { const s = await lookScreen(); return { content: () => `${s.text}\n${SCREEN_RULES}`, images: s.images, did: s.what, screen: true }; }
     if (a.tipo === 'datos_holograma') return holoSupported() ? 'Datos de las piezas:\n' + (await holoTable(a.pieza || '')) : 'El holograma solo se maneja desde el PC.';
     if (a.tipo === 'buscar_material') return 'Tabla de materiales:\n' + lookupMaterials(a);
     if (a.tipo === 'calcular') return 'Calculadora: ' + (await calculate(a));
@@ -266,7 +271,7 @@ async function runLookup(a) {
     if (!docs.length) { const f = await listFolders().catch(() => []); return `No encontré documentos con "${a.nombre}".${f.length ? '' : ' (El usuario no ha elegido carpetas de documentos en Ajustes; solo se buscó en sus apuntes.)'}`; }
     if (a.tipo === 'buscar_documentos') return 'Documentos encontrados:\n' + docs.map((d, i) => `${i + 1}. ${d.name} (${d.where || ''})`).join('\n');
     const d = docs[0];
-    return `Documento "${d.name}" (${d.where || ''}):\n${await readDocText(d)}`;
+    return `Documento "${d.name}" (${d.where || ''}):\n${(await fileText(d)).slice(0, 12000)}`;
   } catch (e) { return `Error (${a.tipo}): ` + (e.message || e); }
 }
 
@@ -377,16 +382,31 @@ async function sendOne(el, text, { byVoice = false } = {}) {
     const holo = holoSupported() ? await holoState() : null;
     const recentText = chat.slice(-5).map((m) => String(m.content)).join(' ');
     const model3d = holo ? await holoBrief(holo, text, recentText) : '';
-    const caps = `\n\n# Este dispositivo\nGmail conectado: ${gmailReady() ? 'sí' : 'no'}. Puede abrir apps y documentos: ${docsSupported() ? 'sí' : 'no (solo en la app instalada)'}.${holo ? '' : holoSupported() ? ' La Pantalla Holográfica está cerrada (se abre con holograma, orden iniciar).' : ' El holograma solo se maneja desde el PC.'}${model3d}${materialBrief(text, chat.slice(-5, -1).map((m) => String(m.content)).join(' '), holo ? holoFocus(holo) : '')}${newsNote(text)}${usageNote(text)}`;
+    const caps = `\n\n# Este dispositivo\nGmail conectado: ${gmailReady() ? 'sí' : 'no'}. Puede abrir apps y documentos: ${docsSupported() ? 'sí' : 'no (solo en la app instalada)'}. Puede ver la pantalla: ${screenHelp()}.${holo ? '' : holoSupported() ? ' La Pantalla Holográfica está cerrada (se abre con holograma, orden iniciar).' : ' El holograma solo se maneja desde el PC.'}${model3d}${materialBrief(text, chat.slice(-5, -1).map((m) => String(m.content)).join(' '), holo ? holoFocus(holo) : '')}${newsNote(text)}${usageNote(text)}`;
     const prev = chat.slice(0, -1).filter((m) => m.role === 'user').at(-1)?.content || '';
     const effort = thinkLevel(text);
     const makeSystem = (budget) => SYSTEM + pendNote + caps + (spoken ? '\n\n# Respuesta hablada\nEsta respuesta se va a leer en voz alta. Escribe "respuesta" como hablaría una persona: frases cortas y naturales, sin listas, viñetas, negritas, emojis ni símbolos. Casi siempre bastan 1 a 3 frases; alárgate solo si el tema lo pide o te lo piden.' : '') + '\n\n# Datos del usuario\n' + buildContext(text, budget, { recent: prev });
     let system = makeSystem; // se arma según lo que admita la IA que responda
     const history = chatHistory(chat);
+    // Si ya se sabe que hay que mirar la pantalla o leer apuntes, se hace antes de preguntar (ahorra un mensaje)
+    const did = [];
+    let usedScreen = false;
+    const first = [];
+    if (asksScreen(text)) first.push(await runLookup({ tipo: 'ver_pantalla' }));
+    else { const q = asksNotes(text); if (q && state.notes.length) first.push(await runLookup({ tipo: 'leer_notas', ...q })); }
+    const pack = (rs, end) => {
+      for (const r of rs) if (r?.did) did.push(r.did);
+      usedScreen ||= rs.some((r) => r?.screen);
+      const txt = (b) => '[Resultados de la app]\n' + rs.map((r) => (typeof r === 'string' ? r : r.content(b))).join('\n\n') + end;
+      const images = rs.flatMap((r) => r?.images || []);
+      return { role: 'user', content: rs.some((r) => typeof r !== 'string') ? txt : txt(0), ...(images.length ? { images } : {}) };
+    };
+    if (first.length) { const m = pack(first, `\n\nCon esto, responde a lo que pidió: ${text.trim()}`); history[history.length - 1] = m; }
     // Si la pregunta no cabe en el límite del proveedor, se intenta con menos datos y sin pensar de más
     const ask = async (messages) => {
-      try { return parseJsonReply(await complete({ system, messages, effort, temperature: 0.6 })); }
-      catch (e) { if (!e.tooBig) throw e; system = makeSystem(3500); return parseJsonReply(await complete({ system, messages: messages.slice(-3), temperature: 0.6 })); }
+      const see = messages.some((m) => m.images?.length), go = see ? completeVision : complete;
+      try { return parseJsonReply(await go({ system, messages, effort, temperature: 0.6 })); }
+      catch (e) { if (!e.tooBig) throw e; system = makeSystem(3500); return parseJsonReply(await go({ system, messages: messages.slice(-3), temperature: 0.6, tight: true })); }
     };
     let reply;
     try { reply = await ask(history); }
@@ -414,12 +434,14 @@ async function sendOne(el, text, { byVoice = false } = {}) {
       faceEvent('thinking');
       const results = [];
       for (const a of looks) results.push(await runLookup(a));
-      convo = [...convo, { role: 'assistant', content: JSON.stringify(reply) }, { role: 'user', content: '[Resultados de la app]\n' + results.join('\n\n') + '\n\nCon esto, responde ahora al usuario (usa exactamente los números que dio la calculadora). No repitas las mismas consultas.' }];
+      convo = [...convo, { role: 'assistant', content: JSON.stringify(reply) }, pack(results, '\n\nCon esto, responde ahora al usuario (usa exactamente los números que dio la calculadora). No repitas las mismas consultas.')];
       reply = await ask(convo);
     }
     actions = (Array.isArray(reply.acciones) ? reply.acciones : []).filter((a) => actionLabel(a) && !LOOKUPS.has(a.tipo));
     if (holo) actions = actions.map((a) => pieceAction(a, holo));
     actions = expandActions(actions, reply);
+    // Con la pantalla de por medio, solo se abre o se recuerda algo si él lo pidió con sus palabras
+    if (usedScreen && !/\b(abr|busc|pon|llev|llam|mand|envi|escrib|recuerd|olvid|muestr|agreg|anad)/.test(norm(text))) actions = actions.filter((a) => !INSTANT.has(a.tipo) && !['recordar', 'olvidar'].includes(a.tipo));
     // Abrir apps, enlaces y documentos: de inmediato
     const instantNotes = [];
     for (const a of actions.filter((x) => INSTANT.has(x.tipo))) {
@@ -451,7 +473,7 @@ async function sendOne(el, text, { byVoice = false } = {}) {
     for (const a of acts) if (a.tipo === 'recordar') { try { runAction(a); a._done = true; remembered++; } catch { /* */ } }
     for (const a of acts) if (INSTANT.has(a.tipo)) { a._done = !a._err; a._dropped = !!a._err; }
     if (remembered) commit();
-    chat.push({ role: 'assistant', content, at: Date.now(), actions: acts });
+    chat.push({ role: 'assistant', content, at: Date.now(), actions: acts, ...(did.length ? { did: [...new Set(did)].join(' · ') } : {}) });
     actions = acts.filter((a) => !a._done);
     if (spoken) {
       pauseWake();
@@ -619,7 +641,7 @@ function draw(el) {
   if (!box) return;
   box.innerHTML = chat.length ? chat.map((m, i) => m.role === 'user'
     ? `<div class="msg me">${esc(m.content)}</div>`
-    : `<div class="msg ai ${m.error ? 'err' : ''}">${md(m.content)}${(m.actions || []).length ? `<div class="acts">${m.actions.map((a) => { const L = actionLabel(a); return `<div class="act">${icon(L.ic, 17)}<div class="grow"><div class="title">${esc(L.t)}</div>${L.s ? `<div class="meta">${esc(L.s)}</div>` : ''}</div>${a._done ? `<span class="pill ok">${icon('check', 12)} ${a.tipo === 'recordar' ? 'Recordado' : INSTANT.has(a.tipo) ? 'Hecho' : a.tipo === 'editar' ? 'Cambiado' : a.tipo === 'borrar' ? 'Borrado' : 'Agregado'}</span>${a._before ? `<button class="btn ghost sm" data-undo="${i}:${esc(a._id)}">Deshacer</button>` : ''}` : a._dropped ? '<span class="pill">Descartado</span>' : `<button class="btn sm ${a.tipo === 'borrar' ? 'danger' : 'primary'}" data-act="${i}:${esc(a._id)}">${a.tipo === 'editar' ? 'Cambiar' : a.tipo === 'borrar' ? 'Borrar' : 'Agregar'}</button>`}</div>`; }).join('')}${m.actions.filter((a) => !a._done && !a._dropped && a.tipo !== 'borrar').length > 1 ? `<button class="btn sm" data-actall="${i}" style="align-self:flex-start">Aceptar todo</button>` : ''}</div>` : ''}</div>`).join('')
+    : `<div class="msg ai ${m.error ? 'err' : ''}">${md(m.content)}${m.did ? `<div class="tiny faint" style="margin-top:6px">${esc(m.did)}</div>` : ''}${(m.actions || []).length ? `<div class="acts">${m.actions.map((a) => { const L = actionLabel(a); return `<div class="act">${icon(L.ic, 17)}<div class="grow"><div class="title">${esc(L.t)}</div>${L.s ? `<div class="meta">${esc(L.s)}</div>` : ''}</div>${a._done ? `<span class="pill ok">${icon('check', 12)} ${a.tipo === 'recordar' ? 'Recordado' : INSTANT.has(a.tipo) ? 'Hecho' : a.tipo === 'editar' ? 'Cambiado' : a.tipo === 'borrar' ? 'Borrado' : 'Agregado'}</span>${a._before ? `<button class="btn ghost sm" data-undo="${i}:${esc(a._id)}">Deshacer</button>` : ''}` : a._dropped ? '<span class="pill">Descartado</span>' : `<button class="btn sm ${a.tipo === 'borrar' ? 'danger' : 'primary'}" data-act="${i}:${esc(a._id)}">${a.tipo === 'editar' ? 'Cambiar' : a.tipo === 'borrar' ? 'Borrar' : 'Agregar'}</button>`}</div>`; }).join('')}${m.actions.filter((a) => !a._done && !a._dropped && a.tipo !== 'borrar').length > 1 ? `<button class="btn sm" data-actall="${i}" style="align-self:flex-start">Aceptar todo</button>` : ''}</div>` : ''}</div>`).join('')
     + (busy ? `<div class="msg ai typing"><span></span><span></span><span></span></div>` : '')
     : `<div class="empty">${icon('sparkles', 30)}<div>Pregúntame por tu semana, pídeme que agende algo o cuéntame qué comiste.</div></div>`;
   box.scrollTop = box.scrollHeight;
