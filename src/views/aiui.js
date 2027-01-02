@@ -61,7 +61,7 @@ export function usageHtml() {
       ${r.full ? `<div class="small" style="color:var(--bad)">${esc(fullText(r))}</div>` : ''}</div>`;
   }).join('');
   return `${rows || '<p class="small muted">Todavía no hay uso hoy. Habla con Aries y aquí verás cuánto llevas.</p>'}
-    ${c.n ? `<div class="use-row"><div class="use-h"><b>Gasto en Claude este mes</b><span>${esc(usd(c.v))}</span></div><div class="tiny muted">${n(c.n)} ${c.n === 1 ? 'mensaje' : 'mensajes'} · calculado en este dispositivo${c.sin ? ` · ${n(c.sin)} sin precio conocido` : ''}. El valor exacto está en la Consola de Claude.</div></div>` : ''}`;
+    ${c.n ? `<div class="use-row"><div class="use-h"><b>Gasto en Claude este mes</b><span>${esc(usd(c.v))}</span></div><div class="tiny muted">${n(c.n)} ${c.n === 1 ? 'mensaje' : 'mensajes'} · calculado en este dispositivo${c.ah > 0.0005 ? ` · la caché te ahorró ${esc(usd(c.ah))}` : ''}${c.sin ? ` · ${n(c.sin)} sin precio conocido` : ''}. El valor exacto está en la Consola de Claude.</div></div>` : ''}`;
 }
 export function aiCardHtml() {
   const c = aiConfig();

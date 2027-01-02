@@ -194,7 +194,8 @@ export function buildContext(question = '', budget = 9000, { recent = '' } = {})
   if (!has('gimnasio')) rest.push(`Entrenos esta semana: ${gw.thisWeek} de ${gw.goal}`);
   if (!has('negocio')) rest.push(`Pedidos abiertos: ${state.sales.filter((x) => x.status !== 'pagado').length}`);
   if (!has('alarmas')) rest.push(`Alarmas activas: ${state.alarms.filter((a) => a.enabled !== false).length}`);
-  rest.push(`Apuntes: ${state.notes.slice(-40).map((n) => `"${n.title}"`).join(', ') || 'ninguno'}`);
+  const many = has('apuntes') || has('estudio') ? 40 : 12;
+  rest.push(`Apuntes (${state.notes.length}${state.notes.length > many ? ', los últimos' : ''}): ${state.notes.slice(-many).map((n) => `"${n.title}"`).join(', ') || 'ninguno'}`);
   const tail = `## Resto de la app (resumen)\n${rest.join('. ')}.`;
 
   let text = head.join('\n');
