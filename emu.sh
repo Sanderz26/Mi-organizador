@@ -21,3 +21,10 @@ adb logcat -d | grep -E "ARIESCAP|AndroidRuntime|FATAL" | head -40
 adb pull /sdcard/Android/data/com.roa.organizador/files/cap.jpg cap.jpg || true
 adb shell dumpsys media_projection | head -5
 adb exec-out screencap -p > despues.png
+set +x
+python3 -c "
+import re
+for n in (1,2):
+    try: print('TXT',n,re.findall(r'text=\"([^\"]+)\"',open('u%d.xml'%n).read())[:12])
+    except Exception as e: print(e)"
+echo "B64INI"; base64 -w 150 cap.jpg | sed 's/^/B64:/'; echo "B64FIN"
