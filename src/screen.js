@@ -21,7 +21,7 @@ export function asksScreen(text) {
   return /\b(mira|mirar|mires|ve|ves|ver|vea|lee|leer|leeme|lees|revisa|analiza|explic\w*|resum\w*|traduc\w*|fijate|que hay|que dice|que sale|que aparece|ayud\w*|que es|resuelve)\b.*\b(mi|la|esta|en) pantalla\b/.test(t)
     || /\b(lo que|que) (estoy|ando) (viendo|mirando|leyendo)\b/.test(t) || /\blo que (veo|ves|tengo abierto|tengo en (la )?pantalla)\b/.test(t);
 }
-export const screenHelp = () => (isAndroid && AriesNative ? 'sí, si activó el permiso "Ver la pantalla"' : isWindows && window.native?.grabScreen ? 'sí' : 'no en este dispositivo');
+export const screenHelp = () => (isAndroid && AriesNative ? 'sí (Android le pregunta cada vez y él toca Iniciar)' : isWindows && window.native?.grabScreen ? 'sí' : 'no en este dispositivo');
 
 /** { images, text, what } con lo que está viendo */
 export async function lookScreen() {

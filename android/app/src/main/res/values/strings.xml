@@ -4,6 +4,4 @@
     <string name="title_activity_main">Organizador</string>
     <string name="package_name">com.roa.organizador</string>
     <string name="custom_url_scheme">com.roa.organizador</string>
-    <string name="ver_pantalla">Aries: ver la pantalla</string>
-    <string name="ver_pantalla_desc">Permite que Aries vea tu pantalla solo cuando se lo pides, por ejemplo con \"Aries, mira mi pantalla\". Toma una captura, la envía a tu proveedor de IA para responderte y no la guarda. No toca nada ni lee lo que escribes.</string>
 </resources>
