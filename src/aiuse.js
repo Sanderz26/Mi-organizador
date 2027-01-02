@@ -21,13 +21,15 @@ export function track(kind, model, r) {
     try { b = JSON.parse(r.text || '{}'); } catch { /* */ }
     const us = b.usage || {}, g = b.usageMetadata || {};
     const cached = us.prompt_tokens_details?.cached_tokens || us.cache_read_input_tokens || 0;
+    // Claude informa aparte lo que leyó o guardó en caché
+    const extra = (us.cache_read_input_tokens || 0) + (us.cache_creation_input_tokens || 0);
     const inp = us.prompt_tokens ?? us.input_tokens ?? g.promptTokenCount ?? 0;
     const out = us.completion_tokens ?? us.output_tokens ?? (g.candidatesTokenCount || 0) + (g.thoughtsTokenCount || 0);
     const ok = r.status === 200;
     const slot = Math.floor(now / HOUR), last = x.h.at(-1);
     const e = last?.t === slot ? last : (x.h.push({ t: slot, n: 0, k: 0, f: 0 }), x.h.at(-1));
     // Lo que el proveedor tenía en caché no cuenta para el tope de Groq
-    if (ok) { e.n++; e.k += Math.max(0, inp - (kind === 'groq' ? cached : 0)) + out; } else e.f++;
+    if (ok) { e.n++; e.k += Math.max(0, inp - (kind === 'groq' ? cached : 0)) + extra + out; } else e.f++;
     x.h = x.h.filter((y) => y.t * HOUR > now - 2 * DAY);
     x.at = now;
     const lim = Number(h['x-ratelimit-limit-requests']), rem = Number(h['x-ratelimit-remaining-requests']);
@@ -48,6 +50,8 @@ export function track(kind, model, r) {
     } else if (ok) delete x.full;
     if (kind === 'claude' && ok) {
       const p = PRICE.find(([re]) => re.test(model));
+      // Lo que se ahorró por leer de la caché (menos lo que costó guardarla)
+      if (p) u.usd.ah = (u.usd.ah || 0) + ((us.cache_read_input_tokens || 0) * (p[1] - p[3]) - (us.cache_creation_input_tokens || 0) * p[1] * 0.25) / 1e6;
       u.usd.n++;
       if (p) u.usd.v += ((inp * p[1]) + (out * p[2]) + (us.cache_read_input_tokens || 0) * p[3] + (us.cache_creation_input_tokens || 0) * p[1] * 1.25) / 1e6; else u.usd.sin++;
     }

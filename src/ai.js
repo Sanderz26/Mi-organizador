@@ -259,7 +259,10 @@ async function completeWith({ system, messages, json = true, maxTokens = 1800, t
     headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json', 'anthropic-dangerous-direct-browser-access': 'true' },
     body: JSON.stringify(b),
   });
-  const body = { model, max_tokens: maxTokens + 4000, system, messages: messages.map(claudeMsg) };
+  // Las instrucciones fijas quedan en la caché de Claude unos minutos: releerlas cuesta la décima parte
+  const fixed = typeof system === 'string' && system.startsWith(SYSTEM);
+  const blocks = fixed ? [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }, ...(system.slice(SYSTEM.length).trim() ? [{ type: 'text', text: system.slice(SYSTEM.length).trim() }] : [])] : system;
+  const body = { model, max_tokens: maxTokens + 4000, system: blocks, messages: messages.map(claudeMsg) };
   // Piensa poco en lo normal (responde antes y gasta menos) y más en lo difícil
   let r = await post({ ...body, output_config: { effort: effort ? 'medium' : 'low' } });
   if (r.status === 400 && /effort|output_config/i.test(r.text)) r = await post(body); // modelos viejos
